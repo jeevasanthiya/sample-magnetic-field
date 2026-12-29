@@ -550,6 +550,7 @@
       if (this.showVectors) {
         this._drawFieldVectors(ctx, level.poles, level.player.polarity);
       }
+      this._drawMagneticFieldLines(ctx, level.poles, time);
       this._drawMagneticWaves(ctx, level.poles, time);
       this._drawMagneticZones(ctx, level.zones, time);
       this._drawObstacles(ctx, level.obstacles);
@@ -597,6 +598,35 @@
       ctx.moveTo(CANVAS_WIDTH - pad - len, CANVAS_HEIGHT - pad); ctx.lineTo(CANVAS_WIDTH - pad, CANVAS_HEIGHT - pad); ctx.lineTo(CANVAS_WIDTH - pad, CANVAS_HEIGHT - pad - len);
       ctx.stroke();
       ctx.restore();
+    }
+
+    _drawMagneticFieldLines(ctx, poles, time) {
+      for (const pole of poles) {
+        const isNorth = pole.polarity === Polarity.NORTH;
+        const color = isNorth ? "255, 59, 107" : "34, 211, 238";
+        const strengthRatio = Math.min(1.6, Math.max(0.4, pole.strength / 2000000));
+        const lineCount = 8;
+        const maxLen = 58 * strengthRatio;
+
+        ctx.save();
+        ctx.translate(pole.pos.x, pole.pos.y);
+        for (let i = 0; i < lineCount; i++) {
+          const angle = (i / lineCount) * Math.PI * 2 + time * 0.15 * pole.polarity;
+          ctx.save();
+          ctx.rotate(angle);
+          ctx.strokeStyle = `rgba(${color}, 0.32)`;
+          ctx.lineWidth = 1.3;
+          ctx.setLineDash([6, 6]);
+          // Flow outward for North (+), inward for South (-)
+          ctx.lineDashOffset = isNorth ? -time * 28 : time * 28;
+          ctx.beginPath();
+          ctx.moveTo(pole.radius + 4, 0);
+          ctx.quadraticCurveTo(pole.radius + maxLen * 0.5, 10 * pole.polarity, pole.radius + maxLen, 0);
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.restore();
+      }
     }
 
     _drawMagneticWaves(ctx, poles, time) {
@@ -772,6 +802,12 @@
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(label, 0, 1);
+
+        // Strength indicator badge
+        const powerPct = Math.round((pole.strength / 2000000) * 100);
+        ctx.fillStyle = "rgba(241, 245, 249, 0.75)";
+        ctx.font = "600 10px sans-serif";
+        ctx.fillText(`${powerPct}%`, 0, pole.radius + 14);
         ctx.restore();
       }
     }
@@ -885,6 +921,8 @@
       this.levelData = this.levels.getLevel(0);
 
       this.aimState = { active: false, current: new Vector2(0, 0) };
+      this.dragPole = null;
+      this.dragMoved = false;
       this.lastTime = 0;
       this.elapsed = 0;
 
@@ -1014,6 +1052,16 @@
       this.canvas.addEventListener("pointerdown", (e) => {
         if (this.state !== GameState.PLAYING) return;
         const pos = getCanvasPos(e);
+
+        // Check if clicking an existing magnetic pole to move/adjust
+        for (const pole of this.levelData.poles) {
+          if (pos.dist(pole.pos) <= pole.radius + 8) {
+            this.dragPole = pole;
+            this.dragMoved = false;
+            return;
+          }
+        }
+
         if (!this.levelData.player.launched && pos.dist(this.levelData.player.pos) < 55) {
           this.aimState.active = true;
           this.aimState.current = pos;
@@ -1022,12 +1070,50 @@
         }
       });
 
+      this.canvas.addEventListener("dblclick", (e) => {
+        if (this.state !== GameState.PLAYING) return;
+        const pos = getCanvasPos(e);
+        if (this.levelData.poles.length < 8) {
+          this.levelData.poles.push(new MagneticPole(pos.x, pos.y, Polarity.NORTH, 1900000));
+          this.particles.emit(pos, COLORS.north, 10, 90);
+        }
+      });
+
+      this.canvas.addEventListener("wheel", (e) => {
+        if (this.state !== GameState.PLAYING) return;
+        const pos = getCanvasPos(e);
+        for (const pole of this.levelData.poles) {
+          if (pos.dist(pole.pos) <= pole.radius + 20) {
+            e.preventDefault();
+            const delta = e.deltaY < 0 ? 200000 : -200000;
+            pole.strength = Math.max(600000, Math.min(3600000, pole.strength + delta));
+            return;
+          }
+        }
+      }, { passive: false });
+
       window.addEventListener("pointermove", (e) => {
+        const pos = getCanvasPos(e);
+        if (this.dragPole) {
+          this.dragMoved = true;
+          this.dragPole.pos.x = Math.max(30, Math.min(CANVAS_WIDTH - 30, pos.x));
+          this.dragPole.pos.y = Math.max(30, Math.min(CANVAS_HEIGHT - 30, pos.y));
+          return;
+        }
         if (!this.aimState.active) return;
-        this.aimState.current = getCanvasPos(e);
+        this.aimState.current = pos;
       });
 
       window.addEventListener("pointerup", () => {
+        if (this.dragPole) {
+          if (!this.dragMoved) {
+            // Click without drag toggles pole polarity
+            this.dragPole.polarity = this.dragPole.polarity === Polarity.NORTH ? Polarity.SOUTH : Polarity.NORTH;
+            this.sound.flip(this.dragPole.polarity);
+          }
+          this.dragPole = null;
+          return;
+        }
         if (!this.aimState.active) return;
         this.aimState.active = false;
         const pull = this.levelData.player.pos.sub(this.aimState.current);
