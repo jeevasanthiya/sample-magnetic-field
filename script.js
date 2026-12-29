@@ -327,21 +327,30 @@
       player.pos = player.pos.add(player.vel.scale(dt));
       player.recordTrail();
 
-      // Arena boundary collisions (bounce)
+      // Arena boundary collisions (bounce with sparks)
       if (player.pos.x - player.radius < 0) {
         player.pos.x = player.radius;
-        player.vel.x *= -0.75;
+        player.vel.x *= -0.78;
+        callbacks.onBounce(player.pos);
       } else if (player.pos.x + player.radius > CANVAS_WIDTH) {
         player.pos.x = CANVAS_WIDTH - player.radius;
-        player.vel.x *= -0.75;
+        player.vel.x *= -0.78;
+        callbacks.onBounce(player.pos);
       }
 
       if (player.pos.y - player.radius < 0) {
         player.pos.y = player.radius;
-        player.vel.y *= -0.75;
+        player.vel.y *= -0.78;
+        callbacks.onBounce(player.pos);
       } else if (player.pos.y + player.radius > CANVAS_HEIGHT) {
         player.pos.y = CANVAS_HEIGHT - player.radius;
-        player.vel.y *= -0.75;
+        player.vel.y *= -0.78;
+        callbacks.onBounce(player.pos);
+      }
+
+      // Emit subtle magnetic interaction feedback when net force is strong
+      if (force.mag() > 260 && Math.random() < 0.35) {
+        callbacks.onMagneticPulse(player.pos, player.polarity);
       }
 
       // Pole core collision (touching a magnet pole resets/fails)
@@ -549,7 +558,7 @@
       this._drawCollectibles(ctx, level.collectibles, time);
       this._drawPoles(ctx, level.poles, time);
       this._drawTrail(ctx, level.player.trail);
-      this._drawPlayer(ctx, level.player);
+      this._drawPlayer(ctx, level.player, time);
 
       if (aimState.active && !level.player.launched && state === GameState.PLAYING) {
         this._drawAimGuide(ctx, level.player.pos, aimState.current);
@@ -779,21 +788,43 @@
       }
     }
 
-    _drawPlayer(ctx, player) {
+    _drawPlayer(ctx, player, time = 0) {
       const color = player.polarity === Polarity.NORTH ? COLORS.north : COLORS.south;
+      const speed = player.vel.mag();
+      const glow = 14 + Math.min(18, speed * 0.03);
+
       ctx.save();
       ctx.translate(player.pos.x, player.pos.y);
 
-      ctx.fillStyle = color;
+      // Rotating magnetic aura ring
+      ctx.save();
+      ctx.rotate(time * 2.5 * player.polarity);
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.arc(0, 0, player.radius + 5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // Metallic sphere body with specular highlight
+      const grad = ctx.createRadialGradient(-4, -4, 2, 0, 0, player.radius);
+      grad.addColorStop(0, "#ffffff");
+      grad.addColorStop(0.35, color);
+      grad.addColorStop(1, "#0f172a");
+
+      ctx.fillStyle = grad;
       ctx.shadowColor = color;
-      ctx.shadowBlur = 14;
+      ctx.shadowBlur = glow;
       ctx.beginPath();
       ctx.arc(0, 0, player.radius, 0, Math.PI * 2);
       ctx.fill();
 
+      // Polarity symbol
       ctx.shadowBlur = 0;
       ctx.fillStyle = "#ffffff";
-      ctx.font = "bold 13px sans-serif";
+      ctx.font = "bold 12px sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(player.polarity === Polarity.NORTH ? "+" : "−", 0, 1);
@@ -1162,6 +1193,13 @@
           this.levelData.metals,
           dt,
           {
+            onBounce: (pos) => {
+              this.particles.emit(pos, "#e2e8f0", 6, 90);
+            },
+            onMagneticPulse: (pos, polarity) => {
+              const color = polarity === Polarity.NORTH ? COLORS.north : COLORS.south;
+              this.particles.emit(pos, color, 2, 55);
+            },
             onCollect: (item) => {
               this.sound.collect();
               this.particles.emit(item.pos, COLORS.gold, 14, 140);
