@@ -371,9 +371,9 @@
   class LevelManager {
     constructor() {
       this.levels = [
-        // Level 1: Introduction to Attraction & Repulsion
+        // Level 1: MAGNETIC BASICS
         {
-          name: "First Polarity",
+          name: "MAGNETIC BASICS",
           spawn: [110, 290],
           portal: [850, 290],
           poles: [
@@ -387,9 +387,9 @@
             new Collectible(640, 290)
           ]
         },
-        // Level 2: Slingshot Around a Barrier
+        // Level 2: SWITCH CONTROL
         {
-          name: "Magnetic Slingshot",
+          name: "SWITCH CONTROL",
           spawn: [110, 460],
           portal: [840, 120],
           poles: [
@@ -405,48 +405,9 @@
             new Collectible(710, 340)
           ]
         },
-        // Level 3: Twin Corridor
+        // Level 3: FINAL REACTOR
         {
-          name: "Twin Corridor",
-          spawn: [100, 290],
-          portal: [860, 290],
-          poles: [
-            new MagneticPole(340, 150, Polarity.NORTH, 2000000),
-            new MagneticPole(620, 430, Polarity.NORTH, 2000000)
-          ],
-          obstacles: [
-            new Obstacle(465, 0, 30, 220, true),
-            new Obstacle(465, 360, 30, 220, true)
-          ],
-          collectibles: [
-            new Collectible(240, 290),
-            new Collectible(480, 290),
-            new Collectible(730, 290)
-          ]
-        },
-        // Level 4: Alternating Gauntlet
-        {
-          name: "Polarity Flip",
-          spawn: [100, 120],
-          portal: [860, 460],
-          poles: [
-            new MagneticPole(300, 260, Polarity.NORTH, 2100000),
-            new MagneticPole(500, 320, Polarity.SOUTH, 2100000),
-            new MagneticPole(700, 240, Polarity.NORTH, 2100000)
-          ],
-          obstacles: [
-            new Obstacle(200, 360, 180, 24, true),
-            new Obstacle(560, 140, 180, 24, true)
-          ],
-          collectibles: [
-            new Collectible(220, 150),
-            new Collectible(480, 200),
-            new Collectible(740, 390)
-          ]
-        },
-        // Level 5: The Dipole Core
-        {
-          name: "Dipole Core",
+          name: "FINAL REACTOR",
           spawn: [100, 290],
           portal: [860, 290],
           poles: [
@@ -852,18 +813,43 @@
     }
 
     _buildLevelSelect() {
+      const illustrations = [
+        `<svg class="level-illus" viewBox="0 0 64 48"><circle cx="20" cy="24" r="9" fill="#ff3b6b"/><circle cx="44" cy="24" r="9" fill="#22d3ee"/><path d="M29 24h6" stroke="#94a3b8" stroke-width="2" stroke-dasharray="2 2"/></svg>`,
+        `<svg class="level-illus" viewBox="0 0 64 48"><rect x="29" y="8" width="6" height="32" rx="3" fill="#38bdf8" opacity="0.5"/><circle cx="18" cy="34" r="7" fill="#22d3ee"/><path d="M18 34 Q32 6 46 16" fill="none" stroke="#a855f7" stroke-width="2.5"/></svg>`,
+        `<svg class="level-illus" viewBox="0 0 64 48"><circle cx="32" cy="24" r="14" fill="none" stroke="#a855f7" stroke-width="2"/><circle cx="32" cy="24" r="6" fill="#ff3b6b"/><circle cx="14" cy="14" r="4" fill="#22d3ee"/><circle cx="50" cy="34" r="4" fill="#22d3ee"/></svg>`
+      ];
+
+      this.unlockedLevel = Number(localStorage.getItem("mf_unlocked") || 0);
+      this.completedLevels = JSON.parse(localStorage.getItem("mf_completed") || "[]");
+
+      this.ui.panelLevels.innerHTML = "";
       const grid = document.createElement("div");
       grid.className = "level-grid";
+
       this.levels.levels.forEach((lvl, idx) => {
-        const btn = document.createElement("button");
-        btn.className = "btn level-btn";
-        btn.innerHTML = `<span>LEVEL ${idx + 1}</span><strong>${lvl.name}</strong>`;
-        btn.addEventListener("click", () => {
-          this.currentLevelIndex = idx;
-          this.attempts = 0;
-          this._restartLevel();
-        });
-        grid.appendChild(btn);
+        const isCompleted = this.completedLevels.includes(idx);
+        const isUnlocked = idx <= this.unlockedLevel || isCompleted;
+        const statusClass = isCompleted ? "completed" : isUnlocked ? "unlocked" : "locked";
+        const statusLabel = isCompleted ? "COMPLETED" : isUnlocked ? "UNLOCKED" : "LOCKED";
+
+        const card = document.createElement("button");
+        card.className = `level-card ${statusClass}`;
+        card.disabled = !isUnlocked;
+        card.innerHTML = `
+          ${illustrations[idx] || ""}
+          <span class="level-tag">LEVEL ${idx + 1}</span>
+          <strong class="level-title">${lvl.name}</strong>
+          <span class="level-status ${statusClass}">${statusLabel}</span>
+          <div class="level-progress-bar"><div class="level-progress-fill"></div></div>
+        `;
+        if (isUnlocked) {
+          card.addEventListener("click", () => {
+            this.currentLevelIndex = idx;
+            this.attempts = 0;
+            this._restartLevel();
+          });
+        }
+        grid.appendChild(card);
       });
       this.ui.panelLevels.appendChild(grid);
     }
@@ -1084,6 +1070,15 @@
             onGoalReached: () => {
               this.sound.win();
               this.particles.emit(this.levelData.portal.pos, COLORS.portal, 28, 200);
+              if (!this.completedLevels.includes(this.currentLevelIndex)) {
+                this.completedLevels.push(this.currentLevelIndex);
+                localStorage.setItem("mf_completed", JSON.stringify(this.completedLevels));
+              }
+              if (this.currentLevelIndex + 1 > this.unlockedLevel) {
+                this.unlockedLevel = this.currentLevelIndex + 1;
+                localStorage.setItem("mf_unlocked", String(this.unlockedLevel));
+              }
+              this._buildLevelSelect();
               if (this.currentLevelIndex + 1 >= this.levels.count) {
                 this.state = GameState.VICTORY;
                 this._showOverlay(GameState.VICTORY);
