@@ -27,12 +27,12 @@ body {
     radial-gradient(circle at 85% 80%, rgba(34, 211, 238, 0.14) 0%, transparent 45%),
     radial-gradient(circle at 50% 0%, #0f1b3d 0%, var(--bg-navy) 55%, var(--bg-void) 100%);
   color: var(--text-main);
-  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family: "Rajdhani", "Segoe UI", system-ui, -apple-system, sans-serif;
   min-height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: 18px;
   user-select: none;
 }
 
@@ -122,6 +122,7 @@ body {
 
 .stat-pill .value {
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .polarity-north {
@@ -141,15 +142,31 @@ body {
 }
 
 .btn {
-  background: linear-gradient(180deg, rgba(30, 41, 59, 0.9), rgba(15, 23, 42, 0.95));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: linear-gradient(180deg, rgba(30, 41, 59, 0.88), rgba(15, 23, 42, 0.94));
   color: var(--text-main);
   border: 1px solid rgba(148, 163, 184, 0.24);
-  border-radius: 8px;
-  padding: 6px 12px;
+  border-radius: 9px;
+  padding: 7px 13px;
   font-size: 0.82rem;
   font-weight: 600;
   cursor: pointer;
-  transition: transform 0.1s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transition: transform 0.15s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.btn:focus-visible {
+  outline: 2px solid var(--electric-cyan);
+  outline-offset: 2px;
 }
 
 .btn:hover {
