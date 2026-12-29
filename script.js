@@ -151,6 +151,24 @@
     fail() {
       this.playTone(180, 0.25, "sawtooth", 0.12);
     }
+
+    bounce() {
+      this.playTone(210, 0.06, "triangle", 0.06);
+    }
+
+    activate(on = true) {
+      this.playTone(on ? 440 : 280, 0.1, "sine", 0.09);
+    }
+
+    switchOn() {
+      this.playTone(587, 0.1, "triangle", 0.11);
+      setTimeout(() => this.playTone(880, 0.14, "sine", 0.1), 55);
+    }
+
+    portal() {
+      this.playTone(660, 0.15, "sine", 0.12);
+      setTimeout(() => this.playTone(990, 0.2, "triangle", 0.1), 70);
+    }
   }
 
   // ============================================================================
@@ -1436,7 +1454,7 @@
           if (pos.dist(pole.pos) <= pole.radius + 12) {
             if (!pole.active && !this._consumeEnergy(15)) return;
             pole.active = !pole.active;
-            this.sound.flip(pole.polarity);
+            this.sound.activate(pole.active);
             return;
           }
         }
@@ -1712,10 +1730,11 @@
               }
             },
             onSwitchActivated: (sw) => {
-              this.sound.collect();
+              this.sound.switchOn();
               this.particles.emit(sw.pos, COLORS.portal, 18, 160);
             },
             onBounce: (pos) => {
+              this.sound.bounce();
               this.particles.emit(pos, "#e2e8f0", 6, 90);
             },
             onMagneticPulse: (pos, polarity) => {
@@ -1734,6 +1753,7 @@
               this._showOverlay(GameState.GAME_OVER);
             },
             onGoalReached: () => {
+              this.sound.portal();
               this.sound.win();
               this.particles.emit(this.levelData.portal.pos, COLORS.portal, 28, 200);
               const collected = this.levelData.collectibles.filter((c) => c.collected).length;
