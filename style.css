@@ -135,6 +135,38 @@ body {
   text-shadow: 0 0 10px rgba(34, 211, 238, 0.45);
 }
 
+.energy-track {
+  width: 76px;
+  height: 7px;
+  background: rgba(148, 163, 184, 0.18);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.energy-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, var(--electric-blue), var(--electric-cyan));
+  box-shadow: 0 0 10px rgba(34, 211, 238, 0.65);
+  border-radius: 999px;
+  transition: width 0.25s ease, background 0.25s ease;
+}
+
+.energy-pill.energy-critical {
+  border-color: rgba(255, 59, 107, 0.75);
+  animation: energyWarn 0.8s ease-in-out infinite;
+}
+
+.energy-pill.energy-critical .energy-fill {
+  background: linear-gradient(90deg, #f97316, #ff3b6b);
+  box-shadow: 0 0 12px rgba(255, 59, 107, 0.8);
+}
+
+@keyframes energyWarn {
+  0%, 100% { box-shadow: 0 0 6px rgba(255, 59, 107, 0.25); }
+  50% { box-shadow: 0 0 18px rgba(255, 59, 107, 0.75); }
+}
+
 .hud-actions {
   display: flex;
   gap: 8px;

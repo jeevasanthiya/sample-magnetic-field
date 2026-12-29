@@ -542,9 +542,10 @@
             new Collectible(640, 290)
           ]
         },
-        // Level 2: SWITCH CONTROL
+        // Level 2: SWITCH CONTROL (Strict Magnetic Energy Limit)
         {
           name: "SWITCH CONTROL",
+          energyLimit: 100,
           spawn: [110, 460],
           portal: [840, 120],
           poles: [
@@ -615,6 +616,8 @@
       const def = this.levels[index];
       return {
         name: def.name,
+        energyLimit: def.energyLimit || null,
+        energy: def.energyLimit || null,
         player: new Player(def.spawn[0], def.spawn[1]),
         portal: new GoalPortal(def.portal[0], def.portal[1]),
         poles: def.poles.map((p) => new MagneticPole(p.pos.x, p.pos.y, p.polarity, p.strength)),
@@ -1140,6 +1143,9 @@
         cores: document.getElementById("hud-cores"),
         polarity: document.getElementById("hud-polarity"),
         attempts: document.getElementById("hud-attempts"),
+        energyWrap: document.getElementById("hud-energy-wrap"),
+        energyBar: document.getElementById("hud-energy-bar"),
+        energyText: document.getElementById("hud-energy-text"),
         overlay: document.getElementById("overlay"),
         title: document.getElementById("overlay-title"),
         subtitle: document.getElementById("overlay-subtitle"),
@@ -1276,6 +1282,7 @@
         const pos = getCanvasPos(e);
         for (const pole of this.levelData.poles) {
           if (pos.dist(pole.pos) <= pole.radius + 12) {
+            if (!pole.active && !this._consumeEnergy(15)) return;
             pole.active = !pole.active;
             this.sound.flip(pole.polarity);
             return;
@@ -1287,6 +1294,7 @@
         if (this.state !== GameState.PLAYING) return;
         const pos = getCanvasPos(e);
         if (this.levelData.poles.length < 8) {
+          if (!this._consumeEnergy(25)) return;
           this.levelData.poles.push(new MagneticPole(pos.x, pos.y, Polarity.NORTH, 1900000));
           this.particles.emit(pos, COLORS.north, 10, 90);
         }
@@ -1298,6 +1306,7 @@
         for (const pole of this.levelData.poles) {
           if (pos.dist(pole.pos) <= pole.radius + 20) {
             e.preventDefault();
+            if (!this._consumeEnergy(8)) return;
             const delta = e.deltaY < 0 ? 200000 : -200000;
             pole.strength = Math.max(600000, Math.min(3600000, pole.strength + delta));
             return;
@@ -1367,6 +1376,17 @@
           this._toggleSound();
         }
       });
+    }
+
+    _consumeEnergy(amount) {
+      if (this.levelData.energyLimit === null) return true;
+      if (this.levelData.energy < amount) {
+        this.sound.fail();
+        return false;
+      }
+      this.levelData.energy -= amount;
+      this._updateHUD();
+      return true;
     }
 
     _flipPolarity() {
@@ -1485,6 +1505,16 @@
       const isNorth = this.levelData.player.polarity === Polarity.NORTH;
       this.ui.polarity.textContent = isNorth ? "NORTH (+)" : "SOUTH (−)";
       this.ui.polarity.className = `value ${isNorth ? "polarity-north" : "polarity-south"}`;
+
+      if (this.levelData.energyLimit !== null) {
+        this.ui.energyWrap.classList.remove("hidden");
+        const pct = Math.max(0, (this.levelData.energy / this.levelData.energyLimit) * 100);
+        this.ui.energyBar.style.width = `${pct}%`;
+        this.ui.energyText.textContent = `${this.levelData.energy}`;
+        this.ui.energyWrap.classList.toggle("energy-critical", pct <= 25);
+      } else {
+        this.ui.energyWrap.classList.add("hidden");
+      }
     }
 
     _loop(timestamp) {
