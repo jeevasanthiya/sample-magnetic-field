@@ -588,40 +588,44 @@
             new Collectible(710, 340)
           ]
         },
-        // Level 3: FINAL REACTOR
+        // Level 3: FINAL REACTOR (All Mechanics + Limited Energy + Dramatic Reactor Lighting)
         {
           name: "FINAL REACTOR",
-          spawn: [100, 290],
-          portal: [860, 290],
+          energyLimit: 120,
+          spawn: [90, 290],
+          portal: [880, 290],
           poles: [
-            new MagneticPole(360, 160, Polarity.NORTH, 2200000),
-            new MagneticPole(360, 420, Polarity.SOUTH, 2200000),
-            new MagneticPole(610, 290, Polarity.NORTH, 2400000)
+            new MagneticPole(330, 140, Polarity.NORTH, 2300000),
+            new MagneticPole(330, 440, Polarity.SOUTH, 2300000),
+            new MagneticPole(610, 290, Polarity.NORTH, 2500000)
           ],
           obstacles: [
-            new Obstacle(470, 180, 26, 220, false),
-            new Obstacle(730, 0, 24, 170, true),
-            new Obstacle(730, 410, 24, 170, true),
-            new Obstacle(730, 170, 24, 240, false, true) // Electric gate unlocked by timed switch
+            new Obstacle(470, 165, 26, 250, false),
+            new Obstacle(740, 0, 24, 170, true),
+            new Obstacle(740, 410, 24, 170, true),
+            new Obstacle(740, 170, 24, 240, false, true) // Electric gate unlocked by timed switch
           ],
           switches: [
-            new FieldSwitch(550, 290, 3, 6.0) // 6-second timed switch
+            new FieldSwitch(560, 290, 3, 7.0) // 7-second timed switch
           ],
           movingPlatforms: [
-            new MovingPlatform(260, 120, 18, 100, 0, 220, 1.8),
-            new MovingPlatform(390, 275, 70, 14, 0, -90, 2.2) // Oscillating deflector platform
+            new MovingPlatform(230, 110, 18, 110, 0, 240, 1.9),
+            new MovingPlatform(390, 275, 70, 14, 0, -100, 2.3),
+            new MovingPlatform(650, 90, 18, 90, 0, 300, 2.1)
           ],
           zones: [
-            new MagneticZone(180, 180, 110, 220, 180, 0, Polarity.SOUTH)
+            new MagneticZone(150, 180, 100, 220, 190, 0, Polarity.SOUTH),
+            new MagneticZone(520, 60, 160, 90, 0, 160, Polarity.NORTH)
           ],
           metals: [
-            new MetalObject(550, 140, 18),
-            new MetalObject(550, 440, 18)
+            new MetalObject(540, 130, 17),
+            new MetalObject(540, 450, 17),
+            new MetalObject(290, 290, 15)
           ],
           collectibles: [
             new Collectible(250, 170),
-            new Collectible(483, 120),
-            new Collectible(742, 290)
+            new Collectible(483, 110),
+            new Collectible(752, 290)
           ]
         }
       ];
@@ -673,6 +677,9 @@
       ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
       this._drawAmbientMotes(ctx, time);
+      if (levelIndex === 2) {
+        this._drawReactorAtmosphere(ctx, time);
+      }
       this._drawBackgroundGrid(ctx);
       this._drawLabFrame(ctx);
       if (this.showVectors) {
@@ -740,6 +747,39 @@
       // Portal label
       ctx.fillStyle = "rgba(52, 211, 153, 0.85)";
       ctx.fillText("PORTAL", level.portal.pos.x, level.portal.pos.y + 40);
+      ctx.restore();
+    }
+
+    _drawReactorAtmosphere(ctx, time) {
+      ctx.save();
+      // Dramatic red, blue, and violet reactor lighting
+      const gLeft = ctx.createRadialGradient(220, CANVAS_HEIGHT / 2, 20, 220, CANVAS_HEIGHT / 2, 320);
+      gLeft.addColorStop(0, "rgba(255, 59, 107, 0.16)");
+      gLeft.addColorStop(1, "rgba(255, 59, 107, 0)");
+      ctx.fillStyle = gLeft;
+      ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+      const gCenter = ctx.createRadialGradient(CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2, 30, CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2, 340);
+      gCenter.addColorStop(0, "rgba(168, 85, 247, 0.18)");
+      gCenter.addColorStop(1, "rgba(168, 85, 247, 0)");
+      ctx.fillStyle = gCenter;
+      ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+      const gRight = ctx.createRadialGradient(780, CANVAS_HEIGHT / 2, 20, 780, CANVAS_HEIGHT / 2, 280);
+      gRight.addColorStop(0, "rgba(59, 130, 246, 0.18)");
+      gRight.addColorStop(1, "rgba(59, 130, 246, 0)");
+      ctx.fillStyle = gRight;
+      ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+      // Rotating reactor containment ring
+      ctx.translate(CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2);
+      ctx.rotate(time * 0.25);
+      ctx.strokeStyle = "rgba(168, 85, 247, 0.2)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([18, 14]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 210, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.restore();
     }
 
