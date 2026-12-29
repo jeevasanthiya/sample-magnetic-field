@@ -261,6 +261,25 @@
     }
   }
 
+  class MagneticZone {
+    constructor(x, y, w, h, forceX, forceY, polarity = Polarity.SOUTH) {
+      this.x = x;
+      this.y = y;
+      this.w = w;
+      this.h = h;
+      this.force = new Vector2(forceX, forceY);
+      this.polarity = polarity;
+    }
+  }
+
+  class MetalObject {
+    constructor(x, y, radius = 16) {
+      this.pos = new Vector2(x, y);
+      this.vel = new Vector2(0, 0);
+      this.radius = radius;
+    }
+  }
+
   // ============================================================================
   // 6. PHYSICS ENGINE
   // ============================================================================
@@ -284,11 +303,19 @@
       return netForce;
     }
 
-    step(player, poles, obstacles, collectibles, portal, dt, callbacks) {
+    step(player, poles, obstacles, collectibles, portal, zones, metals, dt, callbacks) {
       if (!player.launched) return;
 
       // Apply magnetic forces
-      const force = this.computeMagneticForce(player.pos, player.polarity, poles);
+      let force = this.computeMagneticForce(player.pos, player.polarity, poles);
+
+      // Apply magnetic zones
+      for (const z of zones) {
+        if (player.pos.x >= z.x && player.pos.x <= z.x + z.w && player.pos.y >= z.y && player.pos.y <= z.y + z.h) {
+          force = force.add(z.force);
+        }
+      }
+
       player.vel = player.vel.add(force.scale(dt));
       player.vel = player.vel.scale(Math.pow(this.damping, dt * 60));
 
@@ -358,6 +385,22 @@
         }
       }
 
+      // Metal object collisions (elastic metallic bounce)
+      for (const m of metals) {
+        const diff = player.pos.sub(m.pos);
+        const minDist = player.radius + m.radius;
+        const dist = diff.mag();
+        if (dist < minDist && dist > 0.001) {
+          const n = diff.norm();
+          player.pos = m.pos.add(n.scale(minDist));
+          const dot = player.vel.x * n.x + player.vel.y * n.y;
+          player.vel = player.vel.sub(n.scale(1.8 * dot));
+          m.vel = n.scale(-120);
+        }
+        m.pos = m.pos.add(m.vel.scale(dt));
+        m.vel = m.vel.scale(0.92);
+      }
+
       // Goal portal
       if (player.pos.dist(portal.pos) < player.radius + portal.radius - 4) {
         callbacks.onGoalReached();
@@ -380,7 +423,15 @@
             new MagneticPole(480, 170, Polarity.NORTH, 1900000),
             new MagneticPole(480, 410, Polarity.SOUTH, 1900000)
           ],
-          obstacles: [],
+          obstacles: [
+            new Obstacle(360, 420, 240, 20, false) // Laboratory platform
+          ],
+          zones: [
+            new MagneticZone(260, 200, 140, 180, 0, -140, Polarity.SOUTH)
+          ],
+          metals: [
+            new MetalObject(620, 200, 16)
+          ],
           collectibles: [
             new Collectible(320, 290),
             new Collectible(480, 290),
@@ -398,6 +449,13 @@
           obstacles: [
             new Obstacle(310, 250, 30, 220, false),
             new Obstacle(620, 110, 30, 220, false)
+          ],
+          zones: [
+            new MagneticZone(410, 70, 140, 120, 160, 0, Polarity.NORTH)
+          ],
+          metals: [
+            new MetalObject(360, 150, 16),
+            new MetalObject(590, 410, 16)
           ],
           collectibles: [
             new Collectible(250, 200),
@@ -420,6 +478,13 @@
             new Obstacle(730, 0, 24, 170, true),
             new Obstacle(730, 410, 24, 170, true)
           ],
+          zones: [
+            new MagneticZone(180, 180, 110, 220, 180, 0, Polarity.SOUTH)
+          ],
+          metals: [
+            new MetalObject(550, 140, 18),
+            new MetalObject(550, 440, 18)
+          ],
           collectibles: [
             new Collectible(250, 170),
             new Collectible(483, 120),
@@ -437,6 +502,8 @@
         portal: new GoalPortal(def.portal[0], def.portal[1]),
         poles: def.poles.map((p) => new MagneticPole(p.pos.x, p.pos.y, p.polarity, p.strength)),
         obstacles: def.obstacles.map((o) => new Obstacle(o.x, o.y, o.w, o.h, o.isHazard)),
+        zones: (def.zones || []).map((z) => new MagneticZone(z.x, z.y, z.w, z.h, z.force.x, z.force.y, z.polarity)),
+        metals: (def.metals || []).map((m) => new MetalObject(m.pos.x, m.pos.y, m.radius)),
         collectibles: def.collectibles.map((c) => new Collectible(c.pos.x, c.pos.y))
       };
     }
@@ -475,7 +542,9 @@
         this._drawFieldVectors(ctx, level.poles, level.player.polarity);
       }
       this._drawMagneticWaves(ctx, level.poles, time);
+      this._drawMagneticZones(ctx, level.zones, time);
       this._drawObstacles(ctx, level.obstacles);
+      this._drawMetalObjects(ctx, level.metals);
       this._drawPortal(ctx, level.portal, time);
       this._drawCollectibles(ctx, level.collectibles, time);
       this._drawPoles(ctx, level.poles, time);
@@ -573,6 +642,41 @@
           ctx.lineTo(x + dir.x * len, y + dir.y * len);
           ctx.stroke();
         }
+      }
+    }
+
+    _drawMagneticZones(ctx, zones, time) {
+      for (const z of zones) {
+        const pulse = 0.08 + Math.sin(time * 2.5) * 0.03;
+        ctx.save();
+        ctx.fillStyle = `rgba(34, 211, 238, ${pulse.toFixed(2)})`;
+        ctx.strokeStyle = "rgba(34, 211, 238, 0.35)";
+        ctx.setLineDash([6, 6]);
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(z.x, z.y, z.w, z.h, 10);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    _drawMetalObjects(ctx, metals) {
+      for (const m of metals) {
+        ctx.save();
+        ctx.translate(m.pos.x, m.pos.y);
+        const grad = ctx.createRadialGradient(-4, -4, 2, 0, 0, m.radius);
+        grad.addColorStop(0, "#e2e8f0");
+        grad.addColorStop(0.6, "#64748b");
+        grad.addColorStop(1, "#1e293b");
+        ctx.fillStyle = grad;
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.6)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, m.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
       }
     }
 
@@ -1054,6 +1158,8 @@
           this.levelData.obstacles,
           this.levelData.collectibles,
           this.levelData.portal,
+          this.levelData.zones,
+          this.levelData.metals,
           dt,
           {
             onCollect: (item) => {
