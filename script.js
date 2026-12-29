@@ -308,85 +308,114 @@
     step(player, poles, obstacles, collectibles, portal, zones, metals, dt, callbacks) {
       if (!player.launched) return;
 
-      // Apply magnetic forces
-      let force = this.computeMagneticForce(player.pos, player.polarity, poles);
+      const subSteps = 2;
+      const subDt = dt / subSteps;
 
-      // Apply magnetic zones
-      for (const z of zones) {
-        if (player.pos.x >= z.x && player.pos.x <= z.x + z.w && player.pos.y >= z.y && player.pos.y <= z.y + z.h) {
-          force = force.add(z.force);
+      for (let s = 0; s < subSteps; s++) {
+        // Apply magnetic forces
+        let force = this.computeMagneticForce(player.pos, player.polarity, poles);
+
+        // Apply magnetic zones
+        for (const z of zones) {
+          if (player.pos.x >= z.x && player.pos.x <= z.x + z.w && player.pos.y >= z.y && player.pos.y <= z.y + z.h) {
+            force = force.add(z.force);
+          }
         }
-      }
 
-      player.vel = player.vel.add(force.scale(dt));
-      player.vel = player.vel.scale(Math.pow(this.damping, dt * 60));
+        player.vel = player.vel.add(force.scale(subDt));
+        player.vel = player.vel.scale(Math.pow(this.damping, subDt * 60));
 
-      // Clamp max speed
-      if (player.vel.mag() > this.maxSpeed) {
-        player.vel = player.vel.norm().scale(this.maxSpeed);
-      }
-
-      player.pos = player.pos.add(player.vel.scale(dt));
-      player.recordTrail();
-
-      // Arena boundary collisions (bounce with sparks)
-      if (player.pos.x - player.radius < 0) {
-        player.pos.x = player.radius;
-        player.vel.x *= -0.78;
-        callbacks.onBounce(player.pos);
-      } else if (player.pos.x + player.radius > CANVAS_WIDTH) {
-        player.pos.x = CANVAS_WIDTH - player.radius;
-        player.vel.x *= -0.78;
-        callbacks.onBounce(player.pos);
-      }
-
-      if (player.pos.y - player.radius < 0) {
-        player.pos.y = player.radius;
-        player.vel.y *= -0.78;
-        callbacks.onBounce(player.pos);
-      } else if (player.pos.y + player.radius > CANVAS_HEIGHT) {
-        player.pos.y = CANVAS_HEIGHT - player.radius;
-        player.vel.y *= -0.78;
-        callbacks.onBounce(player.pos);
-      }
-
-      // Emit subtle magnetic interaction feedback when net force is strong
-      if (force.mag() > 260 && Math.random() < 0.35) {
-        callbacks.onMagneticPulse(player.pos, player.polarity);
-      }
-
-      // Pole core collision (touching a magnet pole resets/fails)
-      for (const pole of poles) {
-        if (player.pos.dist(pole.pos) < player.radius + pole.radius - 2) {
-          callbacks.onHazardHit();
-          return;
+        // Clamp max speed
+        if (player.vel.mag() > this.maxSpeed) {
+          player.vel = player.vel.norm().scale(this.maxSpeed);
         }
-      }
 
-      // Obstacle & hazard collisions
-      for (const obs of obstacles) {
-        const closestX = Math.max(obs.x, Math.min(player.pos.x, obs.x + obs.w));
-        const closestY = Math.max(obs.y, Math.min(player.pos.y, obs.y + obs.h));
-        const dx = player.pos.x - closestX;
-        const dy = player.pos.y - closestY;
+        player.pos = player.pos.add(player.vel.scale(subDt));
 
-        if (dx * dx + dy * dy < player.radius * player.radius) {
-          if (obs.isHazard) {
+        // Emit subtle magnetic interaction feedback when net force is strong
+        if (s === 0 && force.mag() > 260 && Math.random() < 0.35) {
+          callbacks.onMagneticPulse(player.pos, player.polarity);
+        }
+
+        // Arena boundary collisions (bounce with sparks)
+        if (player.pos.x - player.radius < 0) {
+          player.pos.x = player.radius;
+          player.vel.x = Math.abs(player.vel.x) * 0.78;
+          callbacks.onBounce(player.pos);
+        } else if (player.pos.x + player.radius > CANVAS_WIDTH) {
+          player.pos.x = CANVAS_WIDTH - player.radius;
+          player.vel.x = -Math.abs(player.vel.x) * 0.78;
+          callbacks.onBounce(player.pos);
+        }
+
+        if (player.pos.y - player.radius < 0) {
+          player.pos.y = player.radius;
+          player.vel.y = Math.abs(player.vel.y) * 0.78;
+          callbacks.onBounce(player.pos);
+        } else if (player.pos.y + player.radius > CANVAS_HEIGHT) {
+          player.pos.y = CANVAS_HEIGHT - player.radius;
+          player.vel.y = -Math.abs(player.vel.y) * 0.78;
+          callbacks.onBounce(player.pos);
+        }
+
+        // Pole core collision (touching a magnet pole resets/fails)
+        for (const pole of poles) {
+          if (player.pos.dist(pole.pos) < player.radius + pole.radius - 2) {
             callbacks.onHazardHit();
             return;
           }
-          // Resolve bounce off solid wall
-          const overlapX = (obs.w / 2 + player.radius) - Math.abs(player.pos.x - (obs.x + obs.w / 2));
-          const overlapY = (obs.h / 2 + player.radius) - Math.abs(player.pos.y - (obs.y + obs.h / 2));
-          if (overlapX < overlapY) {
-            player.pos.x += player.pos.x < obs.x + obs.w / 2 ? -overlapX : overlapX;
-            player.vel.x *= -0.75;
-          } else {
-            player.pos.y += player.pos.y < obs.y + obs.h / 2 ? -overlapY : overlapY;
-            player.vel.y *= -0.75;
+        }
+
+        // Exact Circle-vs-AABB Obstacle & Hazard collisions (prevents trapping/tunneling)
+        for (const obs of obstacles) {
+          const closestX = Math.max(obs.x, Math.min(player.pos.x, obs.x + obs.w));
+          const closestY = Math.max(obs.y, Math.min(player.pos.y, obs.y + obs.h));
+          const dx = player.pos.x - closestX;
+          const dy = player.pos.y - closestY;
+          const distSq = dx * dx + dy * dy;
+
+          if (distSq < player.radius * player.radius) {
+            if (obs.isHazard) {
+              callbacks.onHazardHit();
+              return;
+            }
+            const dist = Math.sqrt(distSq);
+            let nx = 0;
+            let ny = 0;
+            let overlap = 0;
+
+            if (dist > 1e-5) {
+              nx = dx / dist;
+              ny = dy / dist;
+              overlap = player.radius - dist;
+            } else {
+              // Center is inside AABB: push out along minimum penetration axis
+              const left = player.pos.x - obs.x;
+              const right = obs.x + obs.w - player.pos.x;
+              const top = player.pos.y - obs.y;
+              const bottom = obs.y + obs.h - player.pos.y;
+              const minPen = Math.min(left, right, top, bottom);
+              if (minPen === left) { nx = -1; overlap = left + player.radius; }
+              else if (minPen === right) { nx = 1; overlap = right + player.radius; }
+              else if (minPen === top) { ny = -1; overlap = top + player.radius; }
+              else { ny = 1; overlap = bottom + player.radius; }
+            }
+
+            player.pos.x += nx * overlap;
+            player.pos.y += ny * overlap;
+
+            const vn = player.vel.x * nx + player.vel.y * ny;
+            if (vn < 0) {
+              const restitution = 0.78;
+              player.vel.x -= (1 + restitution) * vn * nx;
+              player.vel.y -= (1 + restitution) * vn * ny;
+              callbacks.onBounce(player.pos);
+            }
           }
         }
       }
+
+      player.recordTrail();
 
       // Collectibles
       for (const item of collectibles) {
