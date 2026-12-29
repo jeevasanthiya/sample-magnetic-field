@@ -492,6 +492,7 @@
     constructor(ctx, physics) {
       this.ctx = ctx;
       this.physics = physics;
+      this.showVectors = true;
       this.ambientMotes = Array.from({ length: 36 }, () => ({
         x: Math.random() * CANVAS_WIDTH,
         y: Math.random() * CANVAS_HEIGHT,
@@ -509,7 +510,9 @@
       this._drawAmbientMotes(ctx, time);
       this._drawBackgroundGrid(ctx);
       this._drawLabFrame(ctx);
-      this._drawFieldVectors(ctx, level.poles, level.player.polarity);
+      if (this.showVectors) {
+        this._drawFieldVectors(ctx, level.poles, level.player.polarity);
+      }
       this._drawMagneticWaves(ctx, level.poles, time);
       this._drawObstacles(ctx, level.obstacles);
       this._drawPortal(ctx, level.portal, time);
@@ -808,19 +811,75 @@
         subtitle: document.getElementById("overlay-subtitle"),
         stats: document.getElementById("overlay-stats"),
         btnPrimary: document.getElementById("btn-primary"),
+        btnLevelSelect: document.getElementById("btn-level-select"),
+        btnHowToPlay: document.getElementById("btn-how-to-play"),
+        btnSettings: document.getElementById("btn-settings"),
         btnSecondary: document.getElementById("btn-secondary"),
+        panelLevels: document.getElementById("panel-levels"),
+        panelHowto: document.getElementById("panel-howto"),
+        panelSettings: document.getElementById("panel-settings"),
+        btnSettingSound: document.getElementById("btn-setting-sound"),
+        btnSettingVectors: document.getElementById("btn-setting-vectors"),
+        menuCoreWrap: document.getElementById("menu-core-wrap"),
+        menuCoreCanvas: document.getElementById("menuCoreCanvas"),
         btnPolarity: document.getElementById("btn-polarity"),
         btnRestart: document.getElementById("btn-restart"),
         btnPause: document.getElementById("btn-pause"),
         btnSound: document.getElementById("btn-sound")
       };
 
+      this.menuCoreCtx = this.ui.menuCoreCanvas.getContext("2d");
+      this.menuParticles = Array.from({ length: 18 }, (_, i) => ({
+        angle: (i / 18) * Math.PI * 2,
+        dist: 36 + (i % 3) * 14,
+        speed: (0.6 + (i % 4) * 0.25) * (i % 2 === 0 ? 1 : -1),
+        size: 1.5 + (i % 3) * 0.8
+      }));
+
+      this._buildLevelSelect();
+
       this.ui.btnPrimary.addEventListener("click", () => this._handlePrimaryAction());
+      this.ui.btnLevelSelect.addEventListener("click", () => this._toggleSubPanel(this.ui.panelLevels));
+      this.ui.btnHowToPlay.addEventListener("click", () => this._toggleSubPanel(this.ui.panelHowto));
+      this.ui.btnSettings.addEventListener("click", () => this._toggleSubPanel(this.ui.panelSettings));
+      this.ui.btnSettingSound.addEventListener("click", () => this._toggleSound());
+      this.ui.btnSettingVectors.addEventListener("click", () => this._toggleVectors());
       this.ui.btnSecondary.addEventListener("click", () => this._goToMenu());
       this.ui.btnPolarity.addEventListener("click", () => this._flipPolarity());
       this.ui.btnRestart.addEventListener("click", () => this._restartLevel());
       this.ui.btnPause.addEventListener("click", () => this._togglePause());
       this.ui.btnSound.addEventListener("click", () => this._toggleSound());
+    }
+
+    _buildLevelSelect() {
+      const grid = document.createElement("div");
+      grid.className = "level-grid";
+      this.levels.levels.forEach((lvl, idx) => {
+        const btn = document.createElement("button");
+        btn.className = "btn level-btn";
+        btn.innerHTML = `<span>LEVEL ${idx + 1}</span><strong>${lvl.name}</strong>`;
+        btn.addEventListener("click", () => {
+          this.currentLevelIndex = idx;
+          this.attempts = 0;
+          this._restartLevel();
+        });
+        grid.appendChild(btn);
+      });
+      this.ui.panelLevels.appendChild(grid);
+    }
+
+    _toggleSubPanel(targetPanel) {
+      const panels = [this.ui.panelLevels, this.ui.panelHowto, this.ui.panelSettings];
+      const wasHidden = targetPanel.classList.contains("hidden");
+      panels.forEach((p) => p.classList.add("hidden"));
+      if (wasHidden) {
+        targetPanel.classList.remove("hidden");
+      }
+    }
+
+    _toggleVectors() {
+      this.renderer.showVectors = !this.renderer.showVectors;
+      this.ui.btnSettingVectors.textContent = this.renderer.showVectors ? "ON" : "OFF";
     }
 
     _bindInput() {
@@ -909,6 +968,7 @@
     _toggleSound() {
       this.sound.enabled = !this.sound.enabled;
       this.ui.btnSound.textContent = `Sound: ${this.sound.enabled ? "ON" : "OFF"}`;
+      this.ui.btnSettingSound.textContent = this.sound.enabled ? "ON" : "OFF";
     }
 
     _goToMenu() {
@@ -940,12 +1000,21 @@
       this.ui.overlay.classList.add("visible");
       this.ui.stats.classList.add("hidden");
       this.ui.btnSecondary.classList.add("hidden");
+      this.ui.panelLevels.classList.add("hidden");
+      this.ui.panelHowto.classList.add("hidden");
+      this.ui.panelSettings.classList.add("hidden");
+
+      const isMenu = state === GameState.MENU;
+      this.ui.menuCoreWrap.classList.toggle("hidden", !isMenu);
+      this.ui.btnLevelSelect.classList.toggle("hidden", !isMenu);
+      this.ui.btnHowToPlay.classList.toggle("hidden", !isMenu);
+      this.ui.btnSettings.classList.toggle("hidden", !isMenu);
 
       if (state === GameState.MENU) {
         this.ui.title.textContent = "MAGNETIC FIELD";
         this.ui.subtitle.innerHTML =
           'Harness attraction and repulsion. Drag from the probe to launch, then press <kbd>Space</kbd> or click <strong>Flip Polarity</strong> mid-flight to steer through magnetic poles!';
-        this.ui.btnPrimary.textContent = "Start Game";
+        this.ui.btnPrimary.textContent = "START GAME";
       } else if (state === GameState.PAUSED) {
         this.ui.title.textContent = "PAUSED";
         this.ui.subtitle.textContent = `Level ${this.currentLevelIndex + 1}: ${this.levelData.name}`;
@@ -1030,7 +1099,59 @@
       this.particles.update(dt);
       this.renderer.draw(this.state, this.levelData, this.aimState, this.particles, this.elapsed);
 
+      if (this.state === GameState.MENU) {
+        this._drawMenuCore(this.elapsed);
+      }
+
       requestAnimationFrame((t) => this._loop(t));
+    }
+
+    _drawMenuCore(time) {
+      const ctx = this.menuCoreCtx;
+      const cx = 80;
+      const cy = 80;
+      ctx.clearRect(0, 0, 160, 160);
+
+      // Rotating outer rings
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(time * 0.6);
+      ctx.strokeStyle = "rgba(34, 211, 238, 0.45)";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([10, 8]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 56, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.rotate(-time * 1.1);
+      ctx.strokeStyle = "rgba(168, 85, 247, 0.45)";
+      ctx.setLineDash([6, 10]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 42, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // Floating metallic particles
+      for (const p of this.menuParticles) {
+        const a = p.angle + time * p.speed;
+        const px = cx + Math.cos(a) * p.dist;
+        const py = cy + Math.sin(a) * p.dist;
+        ctx.fillStyle = "#cbd5e1";
+        ctx.beginPath();
+        ctx.arc(px, py, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Central dipole core
+      const pulse = 1 + Math.sin(time * 3) * 0.08;
+      const grad = ctx.createLinearGradient(cx - 22, cy - 22, cx + 22, cy + 22);
+      grad.addColorStop(0, COLORS.north);
+      grad.addColorStop(0.5, COLORS.violet);
+      grad.addColorStop(1, COLORS.south);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 22 * pulse, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 

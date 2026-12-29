@@ -45,19 +45,49 @@
     <main class="canvas-wrapper">
       <canvas id="gameCanvas" width="960" height="580"></canvas>
 
-      <!-- Overlay for Menu / Pause / Level Complete / Game Over / Victory -->
+      <!-- Overlay for Opening Screen / Menu / Pause / Level Complete / Game Over / Victory -->
       <div id="overlay" class="overlay visible">
-        <div class="overlay-card">
-          <h2 id="overlay-title">MAGNETIC FIELD</h2>
+        <div class="overlay-card entrance-anim">
+          <div id="menu-core-wrap" class="menu-core-wrap">
+            <canvas id="menuCoreCanvas" width="160" height="160"></canvas>
+          </div>
+          <h2 id="overlay-title" class="massive-title">MAGNETIC FIELD</h2>
           <p id="overlay-subtitle">
             Harness attraction and repulsion. Drag from the probe to launch, then press
             <kbd>Space</kbd> or click <strong>Flip Polarity</strong> mid-flight to steer through magnetic poles!
           </p>
           <div id="overlay-stats" class="overlay-stats hidden"></div>
-          <div class="overlay-buttons">
-            <button id="btn-primary" class="btn btn-primary">Start Game</button>
-            <button id="btn-secondary" class="btn hidden">Main Menu</button>
+
+          <!-- Sub-panels for Level Select / How To Play / Settings -->
+          <div id="panel-levels" class="sub-panel hidden"></div>
+          <div id="panel-howto" class="sub-panel hidden">
+            <div class="howto-grid">
+              <div class="howto-item"><strong>1. Aim &amp; Launch</strong><span>Drag back from the probe to set velocity.</span></div>
+              <div class="howto-item"><strong>2. Flip Polarity</strong><span>Press <kbd>Space</kbd> or click mid-flight. Same poles repel; opposite poles attract.</span></div>
+              <div class="howto-item"><strong>3. Collect &amp; Escape</strong><span>Gather gold Energy Cores and enter the green Portal.</span></div>
+            </div>
           </div>
+          <div id="panel-settings" class="sub-panel hidden">
+            <div class="settings-list">
+              <label class="setting-row">
+                <span>Synthesized Sound FX</span>
+                <button id="btn-setting-sound" class="btn btn-sm">ON</button>
+              </label>
+              <label class="setting-row">
+                <span>Show Field Vectors</span>
+                <button id="btn-setting-vectors" class="btn btn-sm">ON</button>
+              </label>
+            </div>
+          </div>
+
+          <div id="menu-actions" class="menu-actions">
+            <button id="btn-primary" class="btn btn-primary btn-menu">START GAME</button>
+            <button id="btn-level-select" class="btn btn-menu">LEVEL SELECT</button>
+            <button id="btn-how-to-play" class="btn btn-menu">HOW TO PLAY</button>
+            <button id="btn-settings" class="btn btn-menu">SETTINGS</button>
+            <button id="btn-secondary" class="btn btn-menu hidden">MAIN MENU</button>
+          </div>
+
           <div class="controls-legend">
             <span><kbd>Drag</kbd> Aim &amp; Launch</span>
             <span><kbd>Space</kbd> Flip Polarity</span>
