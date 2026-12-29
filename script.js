@@ -571,7 +571,7 @@
       }));
     }
 
-    draw(state, level, aimState, particles, time) {
+    draw(state, level, aimState, particles, time, levelIndex = 0) {
       const ctx = this.ctx;
       ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
@@ -592,11 +592,56 @@
       this._drawTrail(ctx, level.player.trail);
       this._drawPlayer(ctx, level.player, time);
 
+      if (levelIndex === 0 && state === GameState.PLAYING) {
+        this._drawTutorialHints(ctx, level, time);
+      }
+
       if (aimState.active && !level.player.launched && state === GameState.PLAYING) {
         this._drawAimGuide(ctx, level.player.pos, aimState.current);
       }
 
       this._drawParticles(ctx, particles.particles);
+    }
+
+    _drawTutorialHints(ctx, level, time) {
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.font = "600 12px sans-serif";
+
+      // Top contextual instruction banner
+      const bannerText = !level.player.launched
+        ? "TUTORIAL: Drag back from the metallic sphere to launch toward the portal"
+        : "PRESS [SPACE] to flip polarity • Drag poles to move • Double-click to place a new pole";
+
+      ctx.fillStyle = "rgba(7, 13, 31, 0.78)";
+      ctx.strokeStyle = "rgba(34, 211, 238, 0.35)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(CANVAS_WIDTH / 2 - 270, 16, 540, 28, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#22d3ee";
+      ctx.fillText(bannerText, CANVAS_WIDTH / 2, 34);
+
+      // Pulsing launch ring before launch
+      if (!level.player.launched) {
+        const pulse = 1 + Math.sin(time * 4) * 0.15;
+        ctx.strokeStyle = "rgba(34, 211, 238, 0.55)";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(level.player.pos.x, level.player.pos.y, 26 * pulse, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = "rgba(241, 245, 249, 0.85)";
+        ctx.fillText("DRAG TO LAUNCH", level.player.pos.x, level.player.pos.y + 44);
+      }
+
+      // Portal label
+      ctx.fillStyle = "rgba(52, 211, 153, 0.85)";
+      ctx.fillText("PORTAL", level.portal.pos.x, level.portal.pos.y + 40);
+      ctx.restore();
     }
 
     _drawAmbientMotes(ctx, time) {
@@ -1380,7 +1425,7 @@
       }
 
       this.particles.update(dt);
-      this.renderer.draw(this.state, this.levelData, this.aimState, this.particles, this.elapsed);
+      this.renderer.draw(this.state, this.levelData, this.aimState, this.particles, this.elapsed, this.currentLevelIndex);
 
       if (this.state === GameState.MENU) {
         this._drawMenuCore(this.elapsed);
