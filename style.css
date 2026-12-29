@@ -343,11 +343,19 @@ canvas {
   background: rgba(4, 8, 20, 0.7);
   border: 1px solid var(--border-violet);
   border-radius: 10px;
-  padding: 10px 14px;
+  padding: 12px 14px;
   margin-bottom: 16px;
   font-size: 0.9rem;
   color: var(--electric-cyan);
   font-weight: 600;
+}
+
+.star-rating {
+  font-size: 1.8rem;
+  letter-spacing: 0.18em;
+  margin-bottom: 6px;
+  color: var(--accent-gold);
+  text-shadow: 0 0 16px rgba(251, 191, 36, 0.55);
 }
 
 .menu-actions {

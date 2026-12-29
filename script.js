@@ -1268,6 +1268,9 @@
       this.state = GameState.MENU;
       this.currentLevelIndex = 0;
       this.attempts = 0;
+      this.score = 0;
+      this.levelTime = 0;
+      this.lastStars = 0;
       this.levelData = this.levels.getLevel(0);
 
       this.aimState = { active: false, current: new Vector2(0, 0) };
@@ -1287,6 +1290,8 @@
     _bindUI() {
       this.ui = {
         level: document.getElementById("hud-level"),
+        score: document.getElementById("hud-score"),
+        timer: document.getElementById("hud-timer"),
         cores: document.getElementById("hud-cores"),
         polarity: document.getElementById("hud-polarity"),
         attempts: document.getElementById("hud-attempts"),
@@ -1547,6 +1552,7 @@
 
     _restartLevel() {
       this.levelData = this.levels.getLevel(this.currentLevelIndex);
+      this.levelTime = 0;
       this.particles.clear();
       this.state = GameState.PLAYING;
       this._hideOverlay();
@@ -1620,9 +1626,10 @@
         this.ui.btnSecondary.classList.remove("hidden");
       } else if (state === GameState.LEVEL_COMPLETE) {
         const collected = this.levelData.collectibles.filter((c) => c.collected).length;
+        const stars = "★".repeat(this.lastStars) + "☆".repeat(3 - this.lastStars);
         this.ui.title.textContent = "LEVEL COMPLETE";
         this.ui.subtitle.textContent = `Cleared "${this.levelData.name}"!`;
-        this.ui.stats.textContent = `Energy Cores Collected: ${collected} / ${this.levelData.collectibles.length}`;
+        this.ui.stats.innerHTML = `<div class="star-rating">${stars}</div>Score: ${this.score} • Time: ${this._formatTime(this.levelTime)} • Cores: ${collected}/${this.levelData.collectibles.length}`;
         this.ui.stats.classList.remove("hidden");
         this.ui.btnPrimary.textContent = "Next Level";
       } else if (state === GameState.GAME_OVER) {
@@ -1631,9 +1638,10 @@
         this.ui.btnPrimary.textContent = "Retry Level";
         this.ui.btnSecondary.classList.remove("hidden");
       } else if (state === GameState.VICTORY) {
+        const stars = "★".repeat(this.lastStars) + "☆".repeat(3 - this.lastStars);
         this.ui.title.textContent = "ALL LEVELS CLEARED!";
         this.ui.subtitle.textContent = "You mastered the Magnetic Field.";
-        this.ui.stats.textContent = `Total Launch Attempts: ${this.attempts}`;
+        this.ui.stats.innerHTML = `<div class="star-rating">${stars}</div>Total Score: ${this.score} • Attempts: ${this.attempts}`;
         this.ui.stats.classList.remove("hidden");
         this.ui.btnPrimary.textContent = "Play Again";
       }
@@ -1643,9 +1651,18 @@
       this.ui.overlay.classList.remove("visible");
     }
 
+    _formatTime(sec) {
+      const s = Math.max(0, Math.floor(sec));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+    }
+
     _updateHUD() {
       const collected = this.levelData.collectibles.filter((c) => c.collected).length;
       this.ui.level.textContent = `${this.currentLevelIndex + 1} / ${this.levels.count}`;
+      this.ui.score.textContent = `${this.score}`;
+      this.ui.timer.textContent = this._formatTime(this.levelTime);
       this.ui.cores.textContent = `${collected} / ${this.levelData.collectibles.length}`;
       this.ui.attempts.textContent = `${this.attempts}`;
 
@@ -1670,6 +1687,8 @@
       this.elapsed += dt;
 
       if (this.state === GameState.PLAYING) {
+        this.levelTime += dt;
+        this.ui.timer.textContent = this._formatTime(this.levelTime);
         this.physics.step(
           this.levelData.player,
           this.levelData.poles,
@@ -1717,6 +1736,11 @@
             onGoalReached: () => {
               this.sound.win();
               this.particles.emit(this.levelData.portal.pos, COLORS.portal, 28, 200);
+              const collected = this.levelData.collectibles.filter((c) => c.collected).length;
+              const timeBonus = Math.max(0, Math.round(500 - this.levelTime * 10));
+              const energyBonus = this.levelData.energy !== null ? this.levelData.energy * 5 : 250;
+              this.score += 1000 + collected * 250 + timeBonus + energyBonus;
+              this.lastStars = collected >= 3 && this.levelTime < 40 ? 3 : collected >= 2 ? 2 : 1;
               if (!this.completedLevels.includes(this.currentLevelIndex)) {
                 this.completedLevels.push(this.currentLevelIndex);
                 localStorage.setItem("mf_completed", JSON.stringify(this.completedLevels));
