@@ -238,12 +238,14 @@
   }
 
   class Obstacle {
-    constructor(x, y, w, h, isHazard = false) {
+    constructor(x, y, w, h, isHazard = false, isElectric = false) {
       this.x = x;
       this.y = y;
       this.w = w;
       this.h = h;
       this.isHazard = isHazard;
+      this.isElectric = isElectric;
+      this.open = false;
     }
   }
 
@@ -282,11 +284,13 @@
   }
 
   class FieldSwitch {
-    constructor(x, y, targetObstacleIndex) {
+    constructor(x, y, targetObstacleIndex, duration = 0) {
       this.pos = new Vector2(x, y);
       this.radius = 20;
       this.activated = false;
       this.targetObstacleIndex = targetObstacleIndex;
+      this.duration = duration; // 0 = permanent, >0 = timed (seconds)
+      this.timer = 0;
     }
   }
 
@@ -355,13 +359,23 @@
         m.pos.y = Math.max(m.radius, Math.min(CANVAS_HEIGHT - m.radius, m.pos.y));
       }
 
-      // Check environmental switches
+      // Check environmental switches (including timed switches)
       for (const sw of switches) {
+        if (sw.activated && sw.duration > 0) {
+          sw.timer -= dt;
+          if (sw.timer <= 0) {
+            sw.activated = false;
+            if (obstacles[sw.targetObstacleIndex]) {
+              obstacles[sw.targetObstacleIndex].open = false;
+            }
+          }
+        }
         if (sw.activated) continue;
         const triggeredByMetal = metals.some((m) => m.pos.dist(sw.pos) < m.radius + sw.radius);
         const triggeredByPlayer = player.launched && player.pos.dist(sw.pos) < player.radius + sw.radius;
         if (triggeredByMetal || triggeredByPlayer) {
           sw.activated = true;
+          sw.timer = sw.duration;
           if (obstacles[sw.targetObstacleIndex]) {
             obstacles[sw.targetObstacleIndex].open = true;
           }
@@ -588,13 +602,14 @@
             new Obstacle(470, 180, 26, 220, false),
             new Obstacle(730, 0, 24, 170, true),
             new Obstacle(730, 410, 24, 170, true),
-            new Obstacle(730, 170, 24, 240, false) // Reactor gate unlocked by switch
+            new Obstacle(730, 170, 24, 240, false, true) // Electric gate unlocked by timed switch
           ],
           switches: [
-            new FieldSwitch(550, 290, 3)
+            new FieldSwitch(550, 290, 3, 6.0) // 6-second timed switch
           ],
           movingPlatforms: [
-            new MovingPlatform(260, 120, 18, 100, 0, 220, 1.8)
+            new MovingPlatform(260, 120, 18, 100, 0, 220, 1.8),
+            new MovingPlatform(390, 275, 70, 14, 0, -90, 2.2) // Oscillating deflector platform
           ],
           zones: [
             new MagneticZone(180, 180, 110, 220, 180, 0, Polarity.SOUTH)
@@ -621,10 +636,10 @@
         player: new Player(def.spawn[0], def.spawn[1]),
         portal: new GoalPortal(def.portal[0], def.portal[1]),
         poles: def.poles.map((p) => new MagneticPole(p.pos.x, p.pos.y, p.polarity, p.strength)),
-        obstacles: def.obstacles.map((o) => new Obstacle(o.x, o.y, o.w, o.h, o.isHazard)),
+        obstacles: def.obstacles.map((o) => new Obstacle(o.x, o.y, o.w, o.h, o.isHazard, o.isElectric)),
         zones: (def.zones || []).map((z) => new MagneticZone(z.x, z.y, z.w, z.h, z.force.x, z.force.y, z.polarity)),
         metals: (def.metals || []).map((m) => new MetalObject(m.pos.x, m.pos.y, m.radius)),
-        switches: (def.switches || []).map((sw) => new FieldSwitch(sw.pos.x, sw.pos.y, sw.targetObstacleIndex)),
+        switches: (def.switches || []).map((sw) => new FieldSwitch(sw.pos.x, sw.pos.y, sw.targetObstacleIndex, sw.duration)),
         movingPlatforms: (def.movingPlatforms || []).map((mp) => new MovingPlatform(mp.baseX, mp.baseY, mp.w, mp.h, mp.dx, mp.dy, mp.speed)),
         collectibles: def.collectibles.map((c) => new Collectible(c.pos.x, c.pos.y))
       };
@@ -901,7 +916,8 @@
         ctx.font = "bold 9px sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(sw.activated ? "OPEN" : "SWITCH", 0, 0);
+        const label = sw.activated ? (sw.duration > 0 ? `${Math.ceil(sw.timer)}s` : "OPEN") : "SWITCH";
+        ctx.fillText(label, 0, 0);
         ctx.restore();
       }
     }
@@ -923,8 +939,13 @@
     _drawObstacles(ctx, obstacles) {
       for (const obs of obstacles) {
         if (obs.open) continue;
-        ctx.fillStyle = obs.isHazard ? "rgba(249, 115, 22, 0.25)" : COLORS.obstacle;
-        ctx.strokeStyle = obs.isHazard ? COLORS.hazard : COLORS.obstacleBorder;
+        if (obs.isElectric) {
+          ctx.fillStyle = "rgba(34, 211, 238, 0.22)";
+          ctx.strokeStyle = COLORS.south;
+        } else {
+          ctx.fillStyle = obs.isHazard ? "rgba(249, 115, 22, 0.25)" : COLORS.obstacle;
+          ctx.strokeStyle = obs.isHazard ? COLORS.hazard : COLORS.obstacleBorder;
+        }
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.roundRect(obs.x, obs.y, obs.w, obs.h, 6);
