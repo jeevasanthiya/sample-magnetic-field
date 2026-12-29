@@ -281,6 +281,35 @@
     }
   }
 
+  class FieldSwitch {
+    constructor(x, y, targetObstacleIndex) {
+      this.pos = new Vector2(x, y);
+      this.radius = 20;
+      this.activated = false;
+      this.targetObstacleIndex = targetObstacleIndex;
+    }
+  }
+
+  class MovingPlatform {
+    constructor(x, y, w, h, dx, dy, speed = 1.4) {
+      this.baseX = x;
+      this.baseY = y;
+      this.x = x;
+      this.y = y;
+      this.w = w;
+      this.h = h;
+      this.dx = dx;
+      this.dy = dy;
+      this.speed = speed;
+    }
+
+    update(time) {
+      const t = (Math.sin(time * this.speed) + 1) * 0.5;
+      this.x = this.baseX + this.dx * t;
+      this.y = this.baseY + this.dy * t;
+    }
+  }
+
   // ============================================================================
   // 6. PHYSICS ENGINE
   // ============================================================================
@@ -305,7 +334,41 @@
       return netForce;
     }
 
-    step(player, poles, obstacles, collectibles, portal, zones, metals, dt, callbacks) {
+    step(player, poles, obstacles, collectibles, portal, zones, metals, switches, movingPlatforms, time, dt, callbacks) {
+      // Update moving platforms even before launch
+      for (const mp of movingPlatforms) {
+        mp.update(time);
+      }
+
+      // Metal objects are attracted by active magnetic poles and can trigger switches
+      for (const m of metals) {
+        let mForce = new Vector2(0, 0);
+        for (const pole of poles) {
+          if (!pole.active) continue;
+          const diff = pole.pos.sub(m.pos);
+          const distSq = diff.magSq() + 1200;
+          mForce = mForce.add(diff.norm().scale((pole.strength * 0.45) / distSq));
+        }
+        m.vel = m.vel.add(mForce.scale(dt)).scale(0.94);
+        m.pos = m.pos.add(m.vel.scale(dt));
+        m.pos.x = Math.max(m.radius, Math.min(CANVAS_WIDTH - m.radius, m.pos.x));
+        m.pos.y = Math.max(m.radius, Math.min(CANVAS_HEIGHT - m.radius, m.pos.y));
+      }
+
+      // Check environmental switches
+      for (const sw of switches) {
+        if (sw.activated) continue;
+        const triggeredByMetal = metals.some((m) => m.pos.dist(sw.pos) < m.radius + sw.radius);
+        const triggeredByPlayer = player.launched && player.pos.dist(sw.pos) < player.radius + sw.radius;
+        if (triggeredByMetal || triggeredByPlayer) {
+          sw.activated = true;
+          if (obstacles[sw.targetObstacleIndex]) {
+            obstacles[sw.targetObstacleIndex].open = true;
+          }
+          callbacks.onSwitchActivated(sw);
+        }
+      }
+
       if (!player.launched) return;
 
       const subSteps = 2;
@@ -367,7 +430,8 @@
         }
 
         // Exact Circle-vs-AABB Obstacle & Hazard collisions (prevents trapping/tunneling)
-        for (const obs of obstacles) {
+        const allSolids = [...obstacles.filter((o) => !o.open), ...movingPlatforms];
+        for (const obs of allSolids) {
           const closestX = Math.max(obs.x, Math.min(player.pos.x, obs.x + obs.w));
           const closestY = Math.max(obs.y, Math.min(player.pos.y, obs.y + obs.h));
           const dx = player.pos.x - closestX;
@@ -488,7 +552,13 @@
           ],
           obstacles: [
             new Obstacle(310, 250, 30, 220, false),
-            new Obstacle(620, 110, 30, 220, false)
+            new Obstacle(620, 0, 30, 580, false) // Blocked pathway unlocked by switch
+          ],
+          switches: [
+            new FieldSwitch(420, 460, 1)
+          ],
+          movingPlatforms: [
+            new MovingPlatform(460, 120, 90, 18, 0, 130, 1.5)
           ],
           zones: [
             new MagneticZone(410, 70, 140, 120, 160, 0, Polarity.NORTH)
@@ -516,7 +586,14 @@
           obstacles: [
             new Obstacle(470, 180, 26, 220, false),
             new Obstacle(730, 0, 24, 170, true),
-            new Obstacle(730, 410, 24, 170, true)
+            new Obstacle(730, 410, 24, 170, true),
+            new Obstacle(730, 170, 24, 240, false) // Reactor gate unlocked by switch
+          ],
+          switches: [
+            new FieldSwitch(550, 290, 3)
+          ],
+          movingPlatforms: [
+            new MovingPlatform(260, 120, 18, 100, 0, 220, 1.8)
           ],
           zones: [
             new MagneticZone(180, 180, 110, 220, 180, 0, Polarity.SOUTH)
@@ -544,6 +621,8 @@
         obstacles: def.obstacles.map((o) => new Obstacle(o.x, o.y, o.w, o.h, o.isHazard)),
         zones: (def.zones || []).map((z) => new MagneticZone(z.x, z.y, z.w, z.h, z.force.x, z.force.y, z.polarity)),
         metals: (def.metals || []).map((m) => new MetalObject(m.pos.x, m.pos.y, m.radius)),
+        switches: (def.switches || []).map((sw) => new FieldSwitch(sw.pos.x, sw.pos.y, sw.targetObstacleIndex)),
+        movingPlatforms: (def.movingPlatforms || []).map((mp) => new MovingPlatform(mp.baseX, mp.baseY, mp.w, mp.h, mp.dx, mp.dy, mp.speed)),
         collectibles: def.collectibles.map((c) => new Collectible(c.pos.x, c.pos.y))
       };
     }
@@ -584,7 +663,9 @@
       this._drawMagneticFieldLines(ctx, level.poles, time);
       this._drawMagneticWaves(ctx, level.poles, time);
       this._drawMagneticZones(ctx, level.zones, time);
+      this._drawSwitches(ctx, level.switches, time);
       this._drawObstacles(ctx, level.obstacles);
+      this._drawMovingPlatforms(ctx, level.movingPlatforms);
       this._drawMetalObjects(ctx, level.metals);
       this._drawPortal(ctx, level.portal, time);
       this._drawCollectibles(ctx, level.collectibles, time);
@@ -797,8 +878,48 @@
       }
     }
 
+    _drawSwitches(ctx, switches, time) {
+      for (const sw of switches) {
+        const color = sw.activated ? COLORS.portal : COLORS.violet;
+        ctx.save();
+        ctx.translate(sw.pos.x, sw.pos.y);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, sw.radius + Math.sin(time * 3) * 2, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = sw.activated ? "rgba(52, 211, 153, 0.25)" : "rgba(168, 85, 247, 0.22)";
+        ctx.beginPath();
+        ctx.arc(0, 0, sw.radius - 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#f1f5f9";
+        ctx.font = "bold 9px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(sw.activated ? "OPEN" : "SWITCH", 0, 0);
+        ctx.restore();
+      }
+    }
+
+    _drawMovingPlatforms(ctx, platforms) {
+      for (const mp of platforms) {
+        ctx.save();
+        ctx.fillStyle = "rgba(168, 85, 247, 0.25)";
+        ctx.strokeStyle = COLORS.violet;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(mp.x, mp.y, mp.w, mp.h, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     _drawObstacles(ctx, obstacles) {
       for (const obs of obstacles) {
+        if (obs.open) continue;
         ctx.fillStyle = obs.isHazard ? "rgba(249, 115, 22, 0.25)" : COLORS.obstacle;
         ctx.strokeStyle = obs.isHazard ? COLORS.hazard : COLORS.obstacleBorder;
         ctx.lineWidth = 2;
@@ -1380,8 +1501,15 @@
           this.levelData.portal,
           this.levelData.zones,
           this.levelData.metals,
+          this.levelData.switches,
+          this.levelData.movingPlatforms,
+          this.elapsed,
           dt,
           {
+            onSwitchActivated: (sw) => {
+              this.sound.collect();
+              this.particles.emit(sw.pos, COLORS.portal, 18, 160);
+            },
             onBounce: (pos) => {
               this.particles.emit(pos, "#e2e8f0", 6, 90);
             },
