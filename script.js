@@ -283,6 +283,15 @@
     }
   }
 
+  class ReactorCore {
+    constructor(x, y, label = "CORE") {
+      this.pos = new Vector2(x, y);
+      this.radius = 22;
+      this.activated = false;
+      this.label = label;
+    }
+  }
+
   class FieldSwitch {
     constructor(x, y, targetObstacleIndex, duration = 0) {
       this.pos = new Vector2(x, y);
@@ -338,7 +347,7 @@
       return netForce;
     }
 
-    step(player, poles, obstacles, collectibles, portal, zones, metals, switches, movingPlatforms, time, dt, callbacks) {
+    step(player, poles, obstacles, collectibles, portal, zones, metals, switches, movingPlatforms, reactorCores, time, dt, callbacks) {
       // Update moving platforms even before launch
       for (const mp of movingPlatforms) {
         mp.update(time);
@@ -380,6 +389,23 @@
             obstacles[sw.targetObstacleIndex].open = true;
           }
           callbacks.onSwitchActivated(sw);
+        }
+      }
+
+      // Check interconnected reactor cores
+      if (reactorCores && reactorCores.length > 0) {
+        for (const core of reactorCores) {
+          if (core.activated) continue;
+          const byMetal = metals.some((m) => m.pos.dist(core.pos) < m.radius + core.radius);
+          const byPlayer = player.launched && player.pos.dist(core.pos) < player.radius + core.radius;
+          if (byMetal || byPlayer) {
+            core.activated = true;
+            const allActive = reactorCores.every((c) => c.activated);
+            callbacks.onCoreActivated(core, allActive);
+            if (allActive) {
+              obstacles.forEach((o) => { if (o.isElectric) o.open = true; });
+            }
+          }
         }
       }
 
@@ -608,6 +634,11 @@
           switches: [
             new FieldSwitch(560, 290, 3, 7.0) // 7-second timed switch
           ],
+          reactorCores: [
+            new ReactorCore(540, 130, "C1"),
+            new ReactorCore(540, 450, "C2"),
+            new ReactorCore(320, 290, "C3")
+          ],
           movingPlatforms: [
             new MovingPlatform(230, 110, 18, 110, 0, 240, 1.9),
             new MovingPlatform(390, 275, 70, 14, 0, -100, 2.3),
@@ -644,6 +675,7 @@
         zones: (def.zones || []).map((z) => new MagneticZone(z.x, z.y, z.w, z.h, z.force.x, z.force.y, z.polarity)),
         metals: (def.metals || []).map((m) => new MetalObject(m.pos.x, m.pos.y, m.radius)),
         switches: (def.switches || []).map((sw) => new FieldSwitch(sw.pos.x, sw.pos.y, sw.targetObstacleIndex, sw.duration)),
+        reactorCores: (def.reactorCores || []).map((rc) => new ReactorCore(rc.pos.x, rc.pos.y, rc.label)),
         movingPlatforms: (def.movingPlatforms || []).map((mp) => new MovingPlatform(mp.baseX, mp.baseY, mp.w, mp.h, mp.dx, mp.dy, mp.speed)),
         collectibles: def.collectibles.map((c) => new Collectible(c.pos.x, c.pos.y))
       };
@@ -689,6 +721,7 @@
       this._drawMagneticWaves(ctx, level.poles, time);
       this._drawMagneticZones(ctx, level.zones, time);
       this._drawSwitches(ctx, level.switches, time);
+      this._drawReactorCores(ctx, level.reactorCores, level.portal, time);
       this._drawObstacles(ctx, level.obstacles);
       this._drawMovingPlatforms(ctx, level.movingPlatforms);
       this._drawMetalObjects(ctx, level.metals);
@@ -960,6 +993,59 @@
         ctx.fillText(label, 0, 0);
         ctx.restore();
       }
+    }
+
+    _drawReactorCores(ctx, cores, portal, time) {
+      if (!cores || cores.length === 0) return;
+      const allActive = cores.every((c) => c.activated);
+
+      // Draw energy conduits linking cores to portal
+      ctx.save();
+      for (const core of cores) {
+        ctx.strokeStyle = core.activated
+          ? "rgba(52, 211, 153, 0.55)"
+          : "rgba(168, 85, 247, 0.22)";
+        ctx.lineWidth = core.activated ? 2.5 : 1.2;
+        ctx.setLineDash([6, 6]);
+        ctx.lineDashOffset = -time * 24;
+        ctx.beginPath();
+        ctx.moveTo(core.pos.x, core.pos.y);
+        ctx.lineTo(portal.pos.x, portal.pos.y);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      for (const core of cores) {
+        const color = core.activated ? COLORS.portal : COLORS.violet;
+        const pulse = 1 + Math.sin(time * 4) * 0.08;
+        ctx.save();
+        ctx.translate(core.pos.x, core.pos.y);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, core.radius * pulse, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = core.activated ? "rgba(52, 211, 153, 0.28)" : "rgba(168, 85, 247, 0.18)";
+        ctx.beginPath();
+        ctx.arc(0, 0, core.radius - 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "bold 10px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(core.activated ? "ON" : core.label, 0, 0);
+        ctx.restore();
+      }
+
+      if (allActive) {
+        ctx.fillStyle = COLORS.portal;
+        ctx.font = "bold 13px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("REACTOR SHUTDOWN COMPLETE — PORTAL ACTIVE", CANVAS_WIDTH / 2, 34);
+      }
+      ctx.restore();
     }
 
     _drawMovingPlatforms(ctx, platforms) {
@@ -1594,9 +1680,18 @@
           this.levelData.metals,
           this.levelData.switches,
           this.levelData.movingPlatforms,
+          this.levelData.reactorCores,
           this.elapsed,
           dt,
           {
+            onCoreActivated: (core, allActive) => {
+              this.sound.collect();
+              this.particles.emit(core.pos, COLORS.portal, allActive ? 36 : 18, allActive ? 220 : 150);
+              if (allActive) {
+                this.sound.win();
+                this.particles.emit(this.levelData.portal.pos, COLORS.portal, 32, 200);
+              }
+            },
             onSwitchActivated: (sw) => {
               this.sound.collect();
               this.particles.emit(sw.pos, COLORS.portal, 18, 160);
