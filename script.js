@@ -36,14 +36,15 @@
   });
 
   const COLORS = {
-    north: "#ff4d6d",
-    south: "#38bdf8",
+    north: "#ff3b6b",
+    south: "#22d3ee",
+    violet: "#a855f7",
     gold: "#fbbf24",
     portal: "#34d399",
-    obstacle: "#1e293b",
-    obstacleBorder: "#475569",
+    obstacle: "#0f172a",
+    obstacleBorder: "#38bdf8",
     hazard: "#f97316",
-    gridLine: "rgba(148, 163, 184, 0.08)"
+    gridLine: "rgba(56, 189, 248, 0.06)"
   };
 
   // ============================================================================
@@ -491,14 +492,25 @@
     constructor(ctx, physics) {
       this.ctx = ctx;
       this.physics = physics;
+      this.ambientMotes = Array.from({ length: 36 }, () => ({
+        x: Math.random() * CANVAS_WIDTH,
+        y: Math.random() * CANVAS_HEIGHT,
+        r: 0.8 + Math.random() * 1.8,
+        speed: 8 + Math.random() * 16,
+        phase: Math.random() * Math.PI * 2,
+        color: Math.random() > 0.5 ? "34, 211, 238" : "168, 85, 247"
+      }));
     }
 
     draw(state, level, aimState, particles, time) {
       const ctx = this.ctx;
       ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
+      this._drawAmbientMotes(ctx, time);
       this._drawBackgroundGrid(ctx);
+      this._drawLabFrame(ctx);
       this._drawFieldVectors(ctx, level.poles, level.player.polarity);
+      this._drawMagneticWaves(ctx, level.poles, time);
       this._drawObstacles(ctx, level.obstacles);
       this._drawPortal(ctx, level.portal, time);
       this._drawCollectibles(ctx, level.collectibles, time);
@@ -511,6 +523,54 @@
       }
 
       this._drawParticles(ctx, particles.particles);
+    }
+
+    _drawAmbientMotes(ctx, time) {
+      for (const m of this.ambientMotes) {
+        const y = (m.y - time * m.speed) % CANVAS_HEIGHT;
+        const wrappedY = y < 0 ? y + CANVAS_HEIGHT : y;
+        const x = m.x + Math.sin(time * 0.8 + m.phase) * 10;
+        const alpha = 0.2 + 0.25 * Math.sin(time * 2 + m.phase);
+        ctx.fillStyle = `rgba(${m.color}, ${alpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(x, wrappedY, m.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    _drawLabFrame(ctx) {
+      const pad = 14;
+      const len = 22;
+      ctx.save();
+      ctx.strokeStyle = "rgba(34, 211, 238, 0.35)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      // Top-left
+      ctx.moveTo(pad, pad + len); ctx.lineTo(pad, pad); ctx.lineTo(pad + len, pad);
+      // Top-right
+      ctx.moveTo(CANVAS_WIDTH - pad - len, pad); ctx.lineTo(CANVAS_WIDTH - pad, pad); ctx.lineTo(CANVAS_WIDTH - pad, pad + len);
+      // Bottom-left
+      ctx.moveTo(pad, CANVAS_HEIGHT - pad - len); ctx.lineTo(pad, CANVAS_HEIGHT - pad); ctx.lineTo(pad + len, CANVAS_HEIGHT - pad);
+      // Bottom-right
+      ctx.moveTo(CANVAS_WIDTH - pad - len, CANVAS_HEIGHT - pad); ctx.lineTo(CANVAS_WIDTH - pad, CANVAS_HEIGHT - pad); ctx.lineTo(CANVAS_WIDTH - pad, CANVAS_HEIGHT - pad - len);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    _drawMagneticWaves(ctx, poles, time) {
+      for (const pole of poles) {
+        const color = pole.polarity === Polarity.NORTH ? "255, 59, 107" : "34, 211, 238";
+        for (let i = 0; i < 3; i++) {
+          const progress = ((time * 0.45 + i / 3) % 1);
+          const radius = pole.radius + progress * 85;
+          const alpha = (1 - progress) * 0.28;
+          ctx.strokeStyle = `rgba(${color}, ${alpha.toFixed(2)})`;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(pole.pos.x, pole.pos.y, radius, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
     }
 
     _drawBackgroundGrid(ctx) {
