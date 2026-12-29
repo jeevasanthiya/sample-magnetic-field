@@ -1,0 +1,980 @@
+/**
+ * Magnetic Field — 2D HTML5 Canvas Physics Puzzle
+ * Architecture:
+ *  - GameState: Enumerated states (MENU, PLAYING, PAUSED, LEVEL_COMPLETE, GAME_OVER, VICTORY)
+ *  - Vector2: 2D vector math utility
+ *  - SoundFX: Zero-dependency Web Audio synthesizer
+ *  - ParticleSystem: Visual feedback particles
+ *  - Entities: Player, MagneticPole, Obstacle, Collectible, GoalPortal
+ *  - PhysicsEngine: Magnetic force calculation, integration, and collision resolution
+ *  - LevelManager: Progressive level definitions
+ *  - Renderer: Field visualization, entities, aim guide, and effects
+ *  - Game: Main loop, input handling, and state orchestration
+ */
+
+(() => {
+  "use strict";
+
+  // ============================================================================
+  // 1. CONSTANTS & GAME STATES
+  // ============================================================================
+  const CANVAS_WIDTH = 960;
+  const CANVAS_HEIGHT = 580;
+
+  const GameState = Object.freeze({
+    MENU: "MENU",
+    PLAYING: "PLAYING",
+    PAUSED: "PAUSED",
+    LEVEL_COMPLETE: "LEVEL_COMPLETE",
+    GAME_OVER: "GAME_OVER",
+    VICTORY: "VICTORY"
+  });
+
+  const Polarity = Object.freeze({
+    NORTH: 1,  // Red (+)
+    SOUTH: -1  // Blue (-)
+  });
+
+  const COLORS = {
+    north: "#ff4d6d",
+    south: "#38bdf8",
+    gold: "#fbbf24",
+    portal: "#34d399",
+    obstacle: "#1e293b",
+    obstacleBorder: "#475569",
+    hazard: "#f97316",
+    gridLine: "rgba(148, 163, 184, 0.08)"
+  };
+
+  // ============================================================================
+  // 2. VECTOR2 UTILITY
+  // ============================================================================
+  class Vector2 {
+    constructor(x = 0, y = 0) {
+      this.x = x;
+      this.y = y;
+    }
+
+    clone() {
+      return new Vector2(this.x, this.y);
+    }
+
+    add(v) {
+      return new Vector2(this.x + v.x, this.y + v.y);
+    }
+
+    sub(v) {
+      return new Vector2(this.x - v.x, this.y - v.y);
+    }
+
+    scale(s) {
+      return new Vector2(this.x * s, this.y * s);
+    }
+
+    magSq() {
+      return this.x * this.x + this.y * this.y;
+    }
+
+    mag() {
+      return Math.sqrt(this.magSq());
+    }
+
+    norm() {
+      const m = this.mag();
+      return m > 1e-6 ? new Vector2(this.x / m, this.y / m) : new Vector2(0, 0);
+    }
+
+    dist(v) {
+      return this.sub(v).mag();
+    }
+  }
+
+  // ============================================================================
+  // 3. ZERO-DEPENDENCY WEB AUDIO SYNTHESIZER
+  // ============================================================================
+  class SoundFX {
+    constructor() {
+      this.enabled = true;
+      this.ctx = null;
+    }
+
+    _ensureContext() {
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+          this.ctx = new AudioCtx();
+        }
+      }
+      if (this.ctx && this.ctx.state === "suspended") {
+        this.ctx.resume();
+      }
+    }
+
+    playTone(freq, duration = 0.12, type = "sine", volume = 0.12) {
+      if (!this.enabled) return;
+      this._ensureContext();
+      if (!this.ctx) return;
+
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+      gain.gain.setValueAtTime(volume, this.ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start();
+      osc.stop(this.ctx.currentTime + duration);
+    }
+
+    flip(polarity) {
+      this.playTone(polarity === Polarity.NORTH ? 520 : 390, 0.1, "triangle", 0.1);
+    }
+
+    launch() {
+      this.playTone(260, 0.15, "sawtooth", 0.08);
+    }
+
+    collect() {
+      this.playTone(740, 0.12, "sine", 0.12);
+      setTimeout(() => this.playTone(980, 0.14, "sine", 0.1), 60);
+    }
+
+    win() {
+      [523, 659, 784, 1046].forEach((f, i) => {
+        setTimeout(() => this.playTone(f, 0.18, "sine", 0.12), i * 80);
+      });
+    }
+
+    fail() {
+      this.playTone(180, 0.25, "sawtooth", 0.12);
+    }
+  }
+
+  // ============================================================================
+  // 4. PARTICLE SYSTEM
+  // ============================================================================
+  class ParticleSystem {
+    constructor() {
+      this.particles = [];
+    }
+
+    emit(pos, color, count = 12, speed = 120) {
+      for (let i = 0; i < count; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const mag = (0.3 + Math.random() * 0.7) * speed;
+        this.particles.push({
+          pos: pos.clone(),
+          vel: new Vector2(Math.cos(angle) * mag, Math.sin(angle) * mag),
+          life: 0.4 + Math.random() * 0.35,
+          maxLife: 0.75,
+          size: 2 + Math.random() * 3,
+          color
+        });
+      }
+    }
+
+    update(dt) {
+      for (let i = this.particles.length - 1; i >= 0; i--) {
+        const p = this.particles[i];
+        p.pos = p.pos.add(p.vel.scale(dt));
+        p.vel = p.vel.scale(0.95);
+        p.life -= dt;
+        if (p.life <= 0) {
+          this.particles.splice(i, 1);
+        }
+      }
+    }
+
+    clear() {
+      this.particles = [];
+    }
+  }
+
+  // ============================================================================
+  // 5. REUSABLE GAME ENTITIES
+  // ============================================================================
+  class Player {
+    constructor(x, y) {
+      this.spawn = new Vector2(x, y);
+      this.pos = new Vector2(x, y);
+      this.vel = new Vector2(0, 0);
+      this.radius = 12;
+      this.polarity = Polarity.NORTH;
+      this.launched = false;
+      this.trail = [];
+    }
+
+    reset() {
+      this.pos = this.spawn.clone();
+      this.vel = new Vector2(0, 0);
+      this.polarity = Polarity.NORTH;
+      this.launched = false;
+      this.trail = [];
+    }
+
+    flipPolarity() {
+      this.polarity = this.polarity === Polarity.NORTH ? Polarity.SOUTH : Polarity.NORTH;
+    }
+
+    recordTrail() {
+      this.trail.push({ pos: this.pos.clone(), polarity: this.polarity });
+      if (this.trail.length > 32) {
+        this.trail.shift();
+      }
+    }
+  }
+
+  class MagneticPole {
+    constructor(x, y, polarity, strength = 1800000) {
+      this.pos = new Vector2(x, y);
+      this.polarity = polarity;
+      this.strength = strength;
+      this.radius = 20;
+    }
+  }
+
+  class Obstacle {
+    constructor(x, y, w, h, isHazard = false) {
+      this.x = x;
+      this.y = y;
+      this.w = w;
+      this.h = h;
+      this.isHazard = isHazard;
+    }
+  }
+
+  class Collectible {
+    constructor(x, y) {
+      this.pos = new Vector2(x, y);
+      this.radius = 10;
+      this.collected = false;
+    }
+  }
+
+  class GoalPortal {
+    constructor(x, y) {
+      this.pos = new Vector2(x, y);
+      this.radius = 24;
+    }
+  }
+
+  // ============================================================================
+  // 6. PHYSICS ENGINE
+  // ============================================================================
+  class PhysicsEngine {
+    constructor() {
+      this.damping = 0.996;
+      this.maxSpeed = 620;
+      this.softening = 900; // Prevents infinite force at r -> 0
+    }
+
+    computeMagneticForce(pos, polarity, poles) {
+      let netForce = new Vector2(0, 0);
+      for (const pole of poles) {
+        const diff = pos.sub(pole.pos);
+        const distSq = diff.magSq() + this.softening;
+        // Same polarity => repel (+1), Opposite polarity => attract (-1)
+        const sign = polarity * pole.polarity;
+        const mag = (pole.strength * sign) / distSq;
+        netForce = netForce.add(diff.norm().scale(mag));
+      }
+      return netForce;
+    }
+
+    step(player, poles, obstacles, collectibles, portal, dt, callbacks) {
+      if (!player.launched) return;
+
+      // Apply magnetic forces
+      const force = this.computeMagneticForce(player.pos, player.polarity, poles);
+      player.vel = player.vel.add(force.scale(dt));
+      player.vel = player.vel.scale(Math.pow(this.damping, dt * 60));
+
+      // Clamp max speed
+      if (player.vel.mag() > this.maxSpeed) {
+        player.vel = player.vel.norm().scale(this.maxSpeed);
+      }
+
+      player.pos = player.pos.add(player.vel.scale(dt));
+      player.recordTrail();
+
+      // Arena boundary collisions (bounce)
+      if (player.pos.x - player.radius < 0) {
+        player.pos.x = player.radius;
+        player.vel.x *= -0.75;
+      } else if (player.pos.x + player.radius > CANVAS_WIDTH) {
+        player.pos.x = CANVAS_WIDTH - player.radius;
+        player.vel.x *= -0.75;
+      }
+
+      if (player.pos.y - player.radius < 0) {
+        player.pos.y = player.radius;
+        player.vel.y *= -0.75;
+      } else if (player.pos.y + player.radius > CANVAS_HEIGHT) {
+        player.pos.y = CANVAS_HEIGHT - player.radius;
+        player.vel.y *= -0.75;
+      }
+
+      // Pole core collision (touching a magnet pole resets/fails)
+      for (const pole of poles) {
+        if (player.pos.dist(pole.pos) < player.radius + pole.radius - 2) {
+          callbacks.onHazardHit();
+          return;
+        }
+      }
+
+      // Obstacle & hazard collisions
+      for (const obs of obstacles) {
+        const closestX = Math.max(obs.x, Math.min(player.pos.x, obs.x + obs.w));
+        const closestY = Math.max(obs.y, Math.min(player.pos.y, obs.y + obs.h));
+        const dx = player.pos.x - closestX;
+        const dy = player.pos.y - closestY;
+
+        if (dx * dx + dy * dy < player.radius * player.radius) {
+          if (obs.isHazard) {
+            callbacks.onHazardHit();
+            return;
+          }
+          // Resolve bounce off solid wall
+          const overlapX = (obs.w / 2 + player.radius) - Math.abs(player.pos.x - (obs.x + obs.w / 2));
+          const overlapY = (obs.h / 2 + player.radius) - Math.abs(player.pos.y - (obs.y + obs.h / 2));
+          if (overlapX < overlapY) {
+            player.pos.x += player.pos.x < obs.x + obs.w / 2 ? -overlapX : overlapX;
+            player.vel.x *= -0.75;
+          } else {
+            player.pos.y += player.pos.y < obs.y + obs.h / 2 ? -overlapY : overlapY;
+            player.vel.y *= -0.75;
+          }
+        }
+      }
+
+      // Collectibles
+      for (const item of collectibles) {
+        if (!item.collected && player.pos.dist(item.pos) < player.radius + item.radius) {
+          item.collected = true;
+          callbacks.onCollect(item);
+        }
+      }
+
+      // Goal portal
+      if (player.pos.dist(portal.pos) < player.radius + portal.radius - 4) {
+        callbacks.onGoalReached();
+      }
+    }
+  }
+
+  // ============================================================================
+  // 7. LEVEL MANAGER
+  // ============================================================================
+  class LevelManager {
+    constructor() {
+      this.levels = [
+        // Level 1: Introduction to Attraction & Repulsion
+        {
+          name: "First Polarity",
+          spawn: [110, 290],
+          portal: [850, 290],
+          poles: [
+            new MagneticPole(480, 170, Polarity.NORTH, 1900000),
+            new MagneticPole(480, 410, Polarity.SOUTH, 1900000)
+          ],
+          obstacles: [],
+          collectibles: [
+            new Collectible(320, 290),
+            new Collectible(480, 290),
+            new Collectible(640, 290)
+          ]
+        },
+        // Level 2: Slingshot Around a Barrier
+        {
+          name: "Magnetic Slingshot",
+          spawn: [110, 460],
+          portal: [840, 120],
+          poles: [
+            new MagneticPole(480, 290, Polarity.SOUTH, 2300000)
+          ],
+          obstacles: [
+            new Obstacle(310, 250, 30, 220, false),
+            new Obstacle(620, 110, 30, 220, false)
+          ],
+          collectibles: [
+            new Collectible(250, 200),
+            new Collectible(480, 160),
+            new Collectible(710, 340)
+          ]
+        },
+        // Level 3: Twin Corridor
+        {
+          name: "Twin Corridor",
+          spawn: [100, 290],
+          portal: [860, 290],
+          poles: [
+            new MagneticPole(340, 150, Polarity.NORTH, 2000000),
+            new MagneticPole(620, 430, Polarity.NORTH, 2000000)
+          ],
+          obstacles: [
+            new Obstacle(465, 0, 30, 220, true),
+            new Obstacle(465, 360, 30, 220, true)
+          ],
+          collectibles: [
+            new Collectible(240, 290),
+            new Collectible(480, 290),
+            new Collectible(730, 290)
+          ]
+        },
+        // Level 4: Alternating Gauntlet
+        {
+          name: "Polarity Flip",
+          spawn: [100, 120],
+          portal: [860, 460],
+          poles: [
+            new MagneticPole(300, 260, Polarity.NORTH, 2100000),
+            new MagneticPole(500, 320, Polarity.SOUTH, 2100000),
+            new MagneticPole(700, 240, Polarity.NORTH, 2100000)
+          ],
+          obstacles: [
+            new Obstacle(200, 360, 180, 24, true),
+            new Obstacle(560, 140, 180, 24, true)
+          ],
+          collectibles: [
+            new Collectible(220, 150),
+            new Collectible(480, 200),
+            new Collectible(740, 390)
+          ]
+        },
+        // Level 5: The Dipole Core
+        {
+          name: "Dipole Core",
+          spawn: [100, 290],
+          portal: [860, 290],
+          poles: [
+            new MagneticPole(360, 160, Polarity.NORTH, 2200000),
+            new MagneticPole(360, 420, Polarity.SOUTH, 2200000),
+            new MagneticPole(610, 290, Polarity.NORTH, 2400000)
+          ],
+          obstacles: [
+            new Obstacle(470, 180, 26, 220, false),
+            new Obstacle(730, 0, 24, 170, true),
+            new Obstacle(730, 410, 24, 170, true)
+          ],
+          collectibles: [
+            new Collectible(250, 170),
+            new Collectible(483, 120),
+            new Collectible(742, 290)
+          ]
+        }
+      ];
+    }
+
+    getLevel(index) {
+      const def = this.levels[index];
+      return {
+        name: def.name,
+        player: new Player(def.spawn[0], def.spawn[1]),
+        portal: new GoalPortal(def.portal[0], def.portal[1]),
+        poles: def.poles.map((p) => new MagneticPole(p.pos.x, p.pos.y, p.polarity, p.strength)),
+        obstacles: def.obstacles.map((o) => new Obstacle(o.x, o.y, o.w, o.h, o.isHazard)),
+        collectibles: def.collectibles.map((c) => new Collectible(c.pos.x, c.pos.y))
+      };
+    }
+
+    get count() {
+      return this.levels.length;
+    }
+  }
+
+  // ============================================================================
+  // 8. RENDERER
+  // ============================================================================
+  class Renderer {
+    constructor(ctx, physics) {
+      this.ctx = ctx;
+      this.physics = physics;
+    }
+
+    draw(state, level, aimState, particles, time) {
+      const ctx = this.ctx;
+      ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+      this._drawBackgroundGrid(ctx);
+      this._drawFieldVectors(ctx, level.poles, level.player.polarity);
+      this._drawObstacles(ctx, level.obstacles);
+      this._drawPortal(ctx, level.portal, time);
+      this._drawCollectibles(ctx, level.collectibles, time);
+      this._drawPoles(ctx, level.poles, time);
+      this._drawTrail(ctx, level.player.trail);
+      this._drawPlayer(ctx, level.player);
+
+      if (aimState.active && !level.player.launched && state === GameState.PLAYING) {
+        this._drawAimGuide(ctx, level.player.pos, aimState.current);
+      }
+
+      this._drawParticles(ctx, particles.particles);
+    }
+
+    _drawBackgroundGrid(ctx) {
+      ctx.strokeStyle = COLORS.gridLine;
+      ctx.lineWidth = 1;
+      const step = 40;
+      ctx.beginPath();
+      for (let x = step; x < CANVAS_WIDTH; x += step) {
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, CANVAS_HEIGHT);
+      }
+      for (let y = step; y < CANVAS_HEIGHT; y += step) {
+        ctx.moveTo(0, y);
+        ctx.lineTo(CANVAS_WIDTH, y);
+      }
+      ctx.stroke();
+    }
+
+    _drawFieldVectors(ctx, poles, playerPolarity) {
+      const spacing = 48;
+      ctx.lineWidth = 1.2;
+
+      for (let x = spacing / 2; x < CANVAS_WIDTH; x += spacing) {
+        for (let y = spacing / 2; y < CANVAS_HEIGHT; y += spacing) {
+          const force = this.physics.computeMagneticForce(new Vector2(x, y), playerPolarity, poles);
+          const mag = force.mag();
+          if (mag < 5) continue;
+
+          const dir = force.norm();
+          const len = Math.min(14, 4 + Math.log10(mag) * 2.5);
+          const alpha = Math.min(0.45, 0.08 + mag / 1200);
+
+          ctx.strokeStyle = `rgba(148, 163, 184, ${alpha.toFixed(2)})`;
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + dir.x * len, y + dir.y * len);
+          ctx.stroke();
+        }
+      }
+    }
+
+    _drawObstacles(ctx, obstacles) {
+      for (const obs of obstacles) {
+        ctx.fillStyle = obs.isHazard ? "rgba(249, 115, 22, 0.25)" : COLORS.obstacle;
+        ctx.strokeStyle = obs.isHazard ? COLORS.hazard : COLORS.obstacleBorder;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(obs.x, obs.y, obs.w, obs.h, 6);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    _drawPortal(ctx, portal, time) {
+      const pulse = 1 + Math.sin(time * 4) * 0.08;
+      ctx.save();
+      ctx.translate(portal.pos.x, portal.pos.y);
+
+      const grad = ctx.createRadialGradient(0, 0, 4, 0, 0, portal.radius * 1.4 * pulse);
+      grad.addColorStop(0, "rgba(52, 211, 153, 0.9)");
+      grad.addColorStop(1, "rgba(52, 211, 153, 0)");
+
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, portal.radius * 1.4 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = COLORS.portal;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, portal.radius * pulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    _drawCollectibles(ctx, collectibles, time) {
+      for (const item of collectibles) {
+        if (item.collected) continue;
+        const bob = Math.sin(time * 5 + item.pos.x) * 3;
+        ctx.save();
+        ctx.translate(item.pos.x, item.pos.y + bob);
+        ctx.fillStyle = COLORS.gold;
+        ctx.shadowColor = COLORS.gold;
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.arc(0, 0, item.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    _drawPoles(ctx, poles, time) {
+      for (const pole of poles) {
+        const color = pole.polarity === Polarity.NORTH ? COLORS.north : COLORS.south;
+        const label = pole.polarity === Polarity.NORTH ? "N" : "S";
+        const ringRadius = pole.radius + 10 + Math.sin(time * 3) * 3;
+
+        ctx.save();
+        ctx.translate(pole.pos.x, pole.pos.y);
+
+        // Outer magnetic aura
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = 0.35;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, ringRadius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Core
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = color;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 16;
+        ctx.beginPath();
+        ctx.arc(0, 0, pole.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Label
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = "#04070f";
+        ctx.font = "bold 14px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, 0, 1);
+        ctx.restore();
+      }
+    }
+
+    _drawTrail(ctx, trail) {
+      for (let i = 0; i < trail.length; i++) {
+        const pt = trail[i];
+        const alpha = (i / trail.length) * 0.45;
+        const color = pt.polarity === Polarity.NORTH ? "255, 77, 109" : "56, 189, 248";
+        ctx.fillStyle = `rgba(${color}, ${alpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(pt.pos.x, pt.pos.y, 4 + (i / trail.length) * 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    _drawPlayer(ctx, player) {
+      const color = player.polarity === Polarity.NORTH ? COLORS.north : COLORS.south;
+      ctx.save();
+      ctx.translate(player.pos.x, player.pos.y);
+
+      ctx.fillStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 14;
+      ctx.beginPath();
+      ctx.arc(0, 0, player.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 13px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(player.polarity === Polarity.NORTH ? "+" : "−", 0, 1);
+      ctx.restore();
+    }
+
+    _drawAimGuide(ctx, startPos, currentPos) {
+      const pull = startPos.sub(currentPos);
+      const maxPull = 160;
+      const clamped = pull.mag() > maxPull ? pull.norm().scale(maxPull) : pull;
+      const target = startPos.add(clamped);
+
+      ctx.save();
+      ctx.strokeStyle = "rgba(241, 245, 249, 0.7)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.moveTo(startPos.x, startPos.y);
+      ctx.lineTo(target.x, target.y);
+      ctx.stroke();
+
+      ctx.fillStyle = "#f1f5f9";
+      ctx.beginPath();
+      ctx.arc(target.x, target.y, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    _drawParticles(ctx, list) {
+      for (const p of list) {
+        ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.pos.x, p.pos.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  // ============================================================================
+  // 9. MAIN GAME CONTROLLER
+  // ============================================================================
+  class Game {
+    constructor() {
+      this.canvas = document.getElementById("gameCanvas");
+      this.ctx = this.canvas.getContext("2d");
+
+      this.physics = new PhysicsEngine();
+      this.levels = new LevelManager();
+      this.particles = new ParticleSystem();
+      this.sound = new SoundFX();
+      this.renderer = new Renderer(this.ctx, this.physics);
+
+      this.state = GameState.MENU;
+      this.currentLevelIndex = 0;
+      this.attempts = 0;
+      this.levelData = this.levels.getLevel(0);
+
+      this.aimState = { active: false, current: new Vector2(0, 0) };
+      this.lastTime = 0;
+      this.elapsed = 0;
+
+      this._bindUI();
+      this._bindInput();
+      this._updateHUD();
+      this._showOverlay(GameState.MENU);
+
+      requestAnimationFrame((t) => this._loop(t));
+    }
+
+    _bindUI() {
+      this.ui = {
+        level: document.getElementById("hud-level"),
+        cores: document.getElementById("hud-cores"),
+        polarity: document.getElementById("hud-polarity"),
+        attempts: document.getElementById("hud-attempts"),
+        overlay: document.getElementById("overlay"),
+        title: document.getElementById("overlay-title"),
+        subtitle: document.getElementById("overlay-subtitle"),
+        stats: document.getElementById("overlay-stats"),
+        btnPrimary: document.getElementById("btn-primary"),
+        btnSecondary: document.getElementById("btn-secondary"),
+        btnPolarity: document.getElementById("btn-polarity"),
+        btnRestart: document.getElementById("btn-restart"),
+        btnPause: document.getElementById("btn-pause"),
+        btnSound: document.getElementById("btn-sound")
+      };
+
+      this.ui.btnPrimary.addEventListener("click", () => this._handlePrimaryAction());
+      this.ui.btnSecondary.addEventListener("click", () => this._goToMenu());
+      this.ui.btnPolarity.addEventListener("click", () => this._flipPolarity());
+      this.ui.btnRestart.addEventListener("click", () => this._restartLevel());
+      this.ui.btnPause.addEventListener("click", () => this._togglePause());
+      this.ui.btnSound.addEventListener("click", () => this._toggleSound());
+    }
+
+    _bindInput() {
+      const getCanvasPos = (e) => {
+        const rect = this.canvas.getBoundingClientRect();
+        const scaleX = CANVAS_WIDTH / rect.width;
+        const scaleY = CANVAS_HEIGHT / rect.height;
+        return new Vector2((e.clientX - rect.left) * scaleX, (e.clientY - rect.top) * scaleY);
+      };
+
+      this.canvas.addEventListener("pointerdown", (e) => {
+        if (this.state !== GameState.PLAYING) return;
+        const pos = getCanvasPos(e);
+        if (!this.levelData.player.launched && pos.dist(this.levelData.player.pos) < 55) {
+          this.aimState.active = true;
+          this.aimState.current = pos;
+        } else if (this.levelData.player.launched) {
+          this._flipPolarity();
+        }
+      });
+
+      window.addEventListener("pointermove", (e) => {
+        if (!this.aimState.active) return;
+        this.aimState.current = getCanvasPos(e);
+      });
+
+      window.addEventListener("pointerup", () => {
+        if (!this.aimState.active) return;
+        this.aimState.active = false;
+        const pull = this.levelData.player.pos.sub(this.aimState.current);
+        if (pull.mag() > 12) {
+          const clamped = pull.mag() > 160 ? pull.norm().scale(160) : pull;
+          this.levelData.player.vel = clamped.scale(3.4);
+          this.levelData.player.launched = true;
+          this.attempts++;
+          this.sound.launch();
+          this._updateHUD();
+        }
+      });
+
+      window.addEventListener("keydown", (e) => {
+        if (e.code === "Space") {
+          e.preventDefault();
+          if (this.state === GameState.PLAYING) this._flipPolarity();
+        } else if (e.key.toLowerCase() === "r") {
+          if (this.state === GameState.PLAYING || this.state === GameState.GAME_OVER) {
+            this._restartLevel();
+          }
+        } else if (e.key.toLowerCase() === "p") {
+          if (this.state === GameState.PLAYING || this.state === GameState.PAUSED) {
+            this._togglePause();
+          }
+        } else if (e.key.toLowerCase() === "m") {
+          this._toggleSound();
+        }
+      });
+    }
+
+    _flipPolarity() {
+      if (this.state !== GameState.PLAYING) return;
+      this.levelData.player.flipPolarity();
+      this.sound.flip(this.levelData.player.polarity);
+      const color = this.levelData.player.polarity === Polarity.NORTH ? COLORS.north : COLORS.south;
+      this.particles.emit(this.levelData.player.pos, color, 8, 80);
+      this._updateHUD();
+    }
+
+    _restartLevel() {
+      this.levelData = this.levels.getLevel(this.currentLevelIndex);
+      this.particles.clear();
+      this.state = GameState.PLAYING;
+      this._hideOverlay();
+      this._updateHUD();
+    }
+
+    _togglePause() {
+      if (this.state === GameState.PLAYING) {
+        this.state = GameState.PAUSED;
+        this._showOverlay(GameState.PAUSED);
+      } else if (this.state === GameState.PAUSED) {
+        this.state = GameState.PLAYING;
+        this._hideOverlay();
+      }
+    }
+
+    _toggleSound() {
+      this.sound.enabled = !this.sound.enabled;
+      this.ui.btnSound.textContent = `Sound: ${this.sound.enabled ? "ON" : "OFF"}`;
+    }
+
+    _goToMenu() {
+      this.currentLevelIndex = 0;
+      this.attempts = 0;
+      this.levelData = this.levels.getLevel(0);
+      this.particles.clear();
+      this.state = GameState.MENU;
+      this._showOverlay(GameState.MENU);
+      this._updateHUD();
+    }
+
+    _handlePrimaryAction() {
+      if (this.state === GameState.MENU || this.state === GameState.VICTORY) {
+        this.currentLevelIndex = 0;
+        this.attempts = 0;
+        this._restartLevel();
+      } else if (this.state === GameState.PAUSED) {
+        this._togglePause();
+      } else if (this.state === GameState.GAME_OVER) {
+        this._restartLevel();
+      } else if (this.state === GameState.LEVEL_COMPLETE) {
+        this.currentLevelIndex++;
+        this._restartLevel();
+      }
+    }
+
+    _showOverlay(state) {
+      this.ui.overlay.classList.add("visible");
+      this.ui.stats.classList.add("hidden");
+      this.ui.btnSecondary.classList.add("hidden");
+
+      if (state === GameState.MENU) {
+        this.ui.title.textContent = "MAGNETIC FIELD";
+        this.ui.subtitle.innerHTML =
+          'Harness attraction and repulsion. Drag from the probe to launch, then press <kbd>Space</kbd> or click <strong>Flip Polarity</strong> mid-flight to steer through magnetic poles!';
+        this.ui.btnPrimary.textContent = "Start Game";
+      } else if (state === GameState.PAUSED) {
+        this.ui.title.textContent = "PAUSED";
+        this.ui.subtitle.textContent = `Level ${this.currentLevelIndex + 1}: ${this.levelData.name}`;
+        this.ui.btnPrimary.textContent = "Resume";
+        this.ui.btnSecondary.classList.remove("hidden");
+      } else if (state === GameState.LEVEL_COMPLETE) {
+        const collected = this.levelData.collectibles.filter((c) => c.collected).length;
+        this.ui.title.textContent = "LEVEL COMPLETE";
+        this.ui.subtitle.textContent = `Cleared "${this.levelData.name}"!`;
+        this.ui.stats.textContent = `Energy Cores Collected: ${collected} / ${this.levelData.collectibles.length}`;
+        this.ui.stats.classList.remove("hidden");
+        this.ui.btnPrimary.textContent = "Next Level";
+      } else if (state === GameState.GAME_OVER) {
+        this.ui.title.textContent = "PROBE DESTROYED";
+        this.ui.subtitle.textContent = "You collided with a magnetic core or hazard.";
+        this.ui.btnPrimary.textContent = "Retry Level";
+        this.ui.btnSecondary.classList.remove("hidden");
+      } else if (state === GameState.VICTORY) {
+        this.ui.title.textContent = "ALL LEVELS CLEARED!";
+        this.ui.subtitle.textContent = "You mastered the Magnetic Field.";
+        this.ui.stats.textContent = `Total Launch Attempts: ${this.attempts}`;
+        this.ui.stats.classList.remove("hidden");
+        this.ui.btnPrimary.textContent = "Play Again";
+      }
+    }
+
+    _hideOverlay() {
+      this.ui.overlay.classList.remove("visible");
+    }
+
+    _updateHUD() {
+      const collected = this.levelData.collectibles.filter((c) => c.collected).length;
+      this.ui.level.textContent = `${this.currentLevelIndex + 1} / ${this.levels.count}`;
+      this.ui.cores.textContent = `${collected} / ${this.levelData.collectibles.length}`;
+      this.ui.attempts.textContent = `${this.attempts}`;
+
+      const isNorth = this.levelData.player.polarity === Polarity.NORTH;
+      this.ui.polarity.textContent = isNorth ? "NORTH (+)" : "SOUTH (−)";
+      this.ui.polarity.className = `value ${isNorth ? "polarity-north" : "polarity-south"}`;
+    }
+
+    _loop(timestamp) {
+      const dt = Math.min(0.033, (timestamp - this.lastTime) / 1000 || 0.016);
+      this.lastTime = timestamp;
+      this.elapsed += dt;
+
+      if (this.state === GameState.PLAYING) {
+        this.physics.step(
+          this.levelData.player,
+          this.levelData.poles,
+          this.levelData.obstacles,
+          this.levelData.collectibles,
+          this.levelData.portal,
+          dt,
+          {
+            onCollect: (item) => {
+              this.sound.collect();
+              this.particles.emit(item.pos, COLORS.gold, 14, 140);
+              this._updateHUD();
+            },
+            onHazardHit: () => {
+              this.sound.fail();
+              this.particles.emit(this.levelData.player.pos, COLORS.hazard, 24, 180);
+              this.state = GameState.GAME_OVER;
+              this._showOverlay(GameState.GAME_OVER);
+            },
+            onGoalReached: () => {
+              this.sound.win();
+              this.particles.emit(this.levelData.portal.pos, COLORS.portal, 28, 200);
+              if (this.currentLevelIndex + 1 >= this.levels.count) {
+                this.state = GameState.VICTORY;
+                this._showOverlay(GameState.VICTORY);
+              } else {
+                this.state = GameState.LEVEL_COMPLETE;
+                this._showOverlay(GameState.LEVEL_COMPLETE);
+              }
+            }
+          }
+        );
+      }
+
+      this.particles.update(dt);
+      this.renderer.draw(this.state, this.levelData, this.aimState, this.particles, this.elapsed);
+
+      requestAnimationFrame((t) => this._loop(t));
+    }
+  }
+
+  window.addEventListener("DOMContentLoaded", () => {
+    new Game();
+  });
+})();
