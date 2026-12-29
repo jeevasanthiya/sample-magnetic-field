@@ -566,3 +566,41 @@ kbd {
 .hidden {
   display: none !important;
 }
+
+/* Responsive layout for tablet and mobile screens */
+@media (max-width: 768px) {
+  body {
+    padding: 10px;
+  }
+
+  .hud-bar {
+    padding: 8px 12px;
+    gap: 8px;
+  }
+
+  .hud-stats {
+    gap: 6px;
+  }
+
+  .stat-pill {
+    padding: 4px 8px;
+    font-size: 0.72rem;
+  }
+
+  .overlay-card {
+    padding: 20px 18px;
+  }
+
+  .overlay-card h2.massive-title {
+    font-size: 1.55rem;
+    letter-spacing: 0.1em;
+  }
+
+  .level-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .menu-actions {
+    grid-template-columns: 1fr;
+  }
+}
