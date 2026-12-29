@@ -233,6 +233,7 @@
       this.polarity = polarity;
       this.strength = strength;
       this.radius = 20;
+      this.active = true;
     }
   }
 
@@ -293,6 +294,7 @@
     computeMagneticForce(pos, polarity, poles) {
       let netForce = new Vector2(0, 0);
       for (const pole of poles) {
+        if (!pole.active) continue;
         const diff = pos.sub(pole.pos);
         const distSq = diff.magSq() + this.softening;
         // Same polarity => repel (+1), Opposite polarity => attract (-1)
@@ -602,6 +604,7 @@
 
     _drawMagneticFieldLines(ctx, poles, time) {
       for (const pole of poles) {
+        if (!pole.active) continue;
         const isNorth = pole.polarity === Polarity.NORTH;
         const color = isNorth ? "255, 59, 107" : "34, 211, 238";
         const strengthRatio = Math.min(1.6, Math.max(0.4, pole.strength / 2000000));
@@ -631,6 +634,7 @@
 
     _drawMagneticWaves(ctx, poles, time) {
       for (const pole of poles) {
+        if (!pole.active) continue;
         const color = pole.polarity === Polarity.NORTH ? "255, 59, 107" : "34, 211, 238";
         for (let i = 0; i < 3; i++) {
           const progress = ((time * 0.45 + i / 3) % 1);
@@ -777,6 +781,7 @@
 
         ctx.save();
         ctx.translate(pole.pos.x, pole.pos.y);
+        if (!pole.active) ctx.globalAlpha = 0.35;
 
         // Outer magnetic aura
         ctx.strokeStyle = color;
@@ -804,10 +809,10 @@
         ctx.fillText(label, 0, 1);
 
         // Strength indicator badge
-        const powerPct = Math.round((pole.strength / 2000000) * 100);
+        const powerPct = pole.active ? `${Math.round((pole.strength / 2000000) * 100)}%` : "OFF";
         ctx.fillStyle = "rgba(241, 245, 249, 0.75)";
         ctx.font = "600 10px sans-serif";
-        ctx.fillText(`${powerPct}%`, 0, pole.radius + 14);
+        ctx.fillText(powerPct, 0, pole.radius + 14);
         ctx.restore();
       }
     }
@@ -1070,6 +1075,19 @@
         }
       });
 
+      this.canvas.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        if (this.state !== GameState.PLAYING) return;
+        const pos = getCanvasPos(e);
+        for (const pole of this.levelData.poles) {
+          if (pos.dist(pole.pos) <= pole.radius + 12) {
+            pole.active = !pole.active;
+            this.sound.flip(pole.polarity);
+            return;
+          }
+        }
+      });
+
       this.canvas.addEventListener("dblclick", (e) => {
         if (this.state !== GameState.PLAYING) return;
         const pos = getCanvasPos(e);
@@ -1131,6 +1149,17 @@
         if (e.code === "Space") {
           e.preventDefault();
           if (this.state === GameState.PLAYING) this._flipPolarity();
+        } else if (e.key.toLowerCase() === "n" && this.state === GameState.PLAYING) {
+          this.levelData.player.polarity = Polarity.NORTH;
+          this.sound.flip(Polarity.NORTH);
+          this._updateHUD();
+        } else if (e.key.toLowerCase() === "s" && this.state === GameState.PLAYING) {
+          this.levelData.player.polarity = Polarity.SOUTH;
+          this.sound.flip(Polarity.SOUTH);
+          this._updateHUD();
+        } else if (e.key.toLowerCase() === "f" && this.state === GameState.PLAYING) {
+          const allActive = this.levelData.poles.every((p) => p.active);
+          this.levelData.poles.forEach((p) => { p.active = !allActive; });
         } else if (e.key.toLowerCase() === "r") {
           if (this.state === GameState.PLAYING || this.state === GameState.GAME_OVER) {
             this._restartLevel();

@@ -217,6 +217,7 @@ canvas {
   height: 100%;
   display: block;
   cursor: crosshair;
+  touch-action: none;
 }
 
 /* Illuminated Glassmorphic Overlay */
